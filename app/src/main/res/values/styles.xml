@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Kidhar Gaya</string>
+    <string name="paste">Paste</string>
+    <style name="BaseTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#B4432C</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F7F4ED</item>
+        <item name="android:statusBarColor">#F7F4ED</item>
+        <item name="android:navigationBarColor">#222B22</item>
+    </style>
+    <style name="AppTheme" parent="@style/BaseTheme" />
+</resources>

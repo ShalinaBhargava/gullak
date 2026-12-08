@@ -1,0 +1,745 @@
+package app.kidhargaya.ledger;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+
+public final class MainActivity extends Activity {
+    private static final int PAPER = 0xfff7f4ed;
+    private static final int SURFACE = 0xfffffcf7;
+    private static final int INK = 0xff222b22;
+    private static final int MUTED = 0xff60675b;
+    private static final int RULE = 0xffdeded2;
+    private static final int LIME = 0xffe4eeb0;
+    private static final int PALE = 0xffedf0e1;
+    private static final int RED = 0xffa03d29;
+    private static final int ROSE = 0xfff6e5dc;
+    private static final int WHITE = Color.WHITE;
+    private static final int SMS_PERMISSION = 13;
+    private static final int PAGE_SIZE = 50;
+    private static final String[] CATEGORIES = {"Other", "Food", "Groceries", "Transport", "Bills", "Shopping", "Health", "Income"};
+    private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM · h:mm a", Locale.ENGLISH);
+
+    private final Runnable captureListener = () -> refresh(true);
+    private Ledger ledger;
+    private ScrollView pageScroll;
+    private String page = "Overview";
+    private String filter;
+    private int limit = PAGE_SIZE;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        ledger = new Ledger(this);
+        if (state != null) {
+            page = state.getString("page", "Overview");
+            filter = state.getString("filter");
+        }
+        refresh(false);
+        if (state == null) receiveShare(getIntent());
+    }
+
+    @Override public void onSaveInstanceState(Bundle state) {
+        state.putString("page", page);
+        state.putString("filter", filter);
+        super.onSaveInstanceState(state);
+    }
+
+    @Override public void onStart() {
+        super.onStart();
+        if (BuildConfig.AUTO_SMS) CaptureSettings.addListener(captureListener);
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        refresh(true);
+    }
+
+    @Override public void onStop() {
+        if (BuildConfig.AUTO_SMS) CaptureSettings.removeListener(captureListener);
+        super.onStop();
+    }
+
+    @Override public void onDestroy() {
+        ledger.close();
+        super.onDestroy();
+    }
+
+    private void receiveShare(Intent intent) {
+        if (!Intent.ACTION_SEND.equals(intent.getAction()) || !"text/plain".equals(intent.getType())) return;
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (text != null) openImport(text.toString());
+        intent.removeExtra(Intent.EXTRA_TEXT);
+        intent.setAction(Intent.ACTION_MAIN);
+    }
+
+    private void refresh(boolean keepScroll) {
+        // Android 15+ enforces edge-to-edge for the target SDK.
+        int scroll = keepScroll && pageScroll != null ? pageScroll.getScrollY() : 0;
+        LinearLayout shell = column();
+        shell.setBackgroundColor(PAPER);
+        shell.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            }
+            return insets;
+        });
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                int appearance = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(appearance, appearance);
+            }
+        }
+        pageScroll = new ScrollView(this);
+        pageScroll.setFillViewport(true);
+        pageScroll.setVerticalScrollBarEnabled(false);
+        LinearLayout content = column();
+        content.setPadding(dp(22), dp(14), dp(22), dp(24));
+        pageScroll.addView(content);
+        shell.addView(pageScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        shell.addView(navigation());
+        setContentView(shell);
+        brand(content);
+        switch (page) {
+            case "Activity" -> activity(content);
+            case "Settings" -> settings(content);
+            default -> overview(content);
+        }
+        if (scroll > 0) pageScroll.post(() -> pageScroll.scrollTo(0, scroll));
+    }
+
+    private void brand(LinearLayout content) {
+        LinearLayout row = row();
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.launcher);
+        row.addView(mark, new LinearLayout.LayoutParams(dp(33), dp(33)));
+        TextView name = text("Kidhar Gaya", 17, INK, true);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.leftMargin = dp(9);
+        row.addView(name, params);
+        content.addView(row);
+        gap(content, 24);
+    }
+
+    private void overview(LinearLayout content) {
+        heading(content, "Your money");
+        LocalDate month = LocalDate.now().withDayOfMonth(1);
+        ZoneId zone = ZoneId.systemDefault();
+        String monthLabel = MONTH.format(month);
+        add(content, text(monthLabel, 14, MUTED, false), 5);
+        long start = month.atStartOfDay(zone).toInstant().toEpochMilli();
+        long end = month.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli();
+        add(content, monthCard(ledger.total(false, start, end), ledger.total(true, start, end)), 16);
+        add(content, button("Pay with UPI  ↗", LIME, INK, this::openPay), 16);
+        LinearLayout actions = row();
+        weighted(actions, button("＋  Add entry", SURFACE, INK, this::openManual), 8);
+        weighted(actions, button("↓  Import SMS", SURFACE, INK, () -> openImport("")), 0);
+        add(content, actions, 8);
+
+        int reviewCount = ledger.count(Ledger.REVIEW);
+        int pendingCount = ledger.count(Ledger.PENDING);
+        if (reviewCount > 0) {
+            add(content, button(reviewCount + (reviewCount == 1 ? " bank alert to review  ›" : " bank alerts to review  ›"),
+                    ROSE, RED, () -> showActivity(Ledger.REVIEW)), 15);
+        }
+        if (pendingCount > 0) {
+            add(content, button(pendingCount + (pendingCount == 1 ? " payment to check  ›" : " payments to check  ›"),
+                    PALE, INK, () -> showActivity(Ledger.PENDING)), 8);
+        }
+        LinearLayout section = row();
+        section.addView(text("Recent activity", 21, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        section.addView(button("View all  ›", PAPER, RED, () -> showActivity(null)));
+        add(content, section, 18);
+        showEntries(content, ledger.entries(null, 4), "Your ledger is empty", "Add an entry, import a bank text, or start a UPI payment.");
+    }
+
+    private LinearLayout monthCard(long spent, long received) {
+        LinearLayout card = panel(INK, false);
+        TextView label = text("Spent this month", 14, LIME, true);
+        card.addView(label);
+        TextView amount = text(Money.display(spent), 42, WHITE, false);
+        amount.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        amount.setMaxLines(1);
+        amount.setAutoSizeTextTypeUniformWithConfiguration(20, 42, 1, TypedValue.COMPLEX_UNIT_SP);
+        card.addView(amount, new LinearLayout.LayoutParams(-1, -2));
+        gap(card, 12);
+        TextView income = text("Received  " + Money.display(received), 15, WHITE, false);
+        income.setBackground(shape(0xff3b4838, 12, false));
+        income.setPadding(dp(12), dp(10), dp(12), dp(10));
+        card.addView(income, new LinearLayout.LayoutParams(-1, -2));
+        return card;
+    }
+
+    private void activity(LinearLayout content) {
+        heading(content, "Activity");
+        LinearLayout filters = row();
+        String[] labels = {"All", "Review", "Pending"};
+        String[] states = {null, Ledger.REVIEW, Ledger.PENDING};
+        for (int i = 0; i < labels.length; i++) {
+            String next = states[i];
+            boolean current = java.util.Objects.equals(next, filter);
+            TextView control = button(labels[i], current ? INK : SURFACE, current ? WHITE : INK, () -> showActivity(next));
+            control.setSelected(current);
+            weighted(filters, control, i == 2 ? 0 : 7);
+        }
+        add(content, filters, 12);
+        List<Ledger.Entry> entries = ledger.entries(filter, limit + 1);
+        String title = "Your ledger is empty";
+        String detail = "Add your first entry or import a bank text.";
+        if (Ledger.REVIEW.equals(filter)) {
+            title = "No alerts to review";
+            detail = "Imported bank alerts appear here before they count toward totals.";
+        } else if (Ledger.PENDING.equals(filter)) {
+            title = "No pending payments";
+            detail = "Payments started from Kidhar Gaya appear here until you review them.";
+        }
+        showEntries(content, entries.subList(0, Math.min(limit, entries.size())), title, detail);
+        if (entries.size() > limit) add(content, button("Load more", PALE, INK, () -> {
+            limit += PAGE_SIZE;
+            refresh(true);
+        }), 12);
+    }
+
+    private void settings(LinearLayout content) {
+        heading(content, "Settings");
+        LinearLayout sms = panel(SURFACE, true);
+        sms.addView(text("Bank SMS", 19, INK, true));
+        if (BuildConfig.AUTO_SMS) {
+            boolean receiving = CaptureSettings.enabled(this)
+                    && checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
+            add(sms, text("Automatically queue new transaction alerts from supported Indian banks. You review them before they enter your totals.", 15, MUTED, false), 7);
+            add(sms, button(receiving ? "Turn off auto-capture" : "Enable auto-capture", PALE, INK,
+                    () -> changeCapture(!receiving)), 12);
+        } else {
+            add(sms, text("Share a bank alert from Messages or paste it here to fill in its amount and direction.", 15, MUTED, false), 7);
+        }
+        add(sms, button("Import an SMS", SURFACE, INK, () -> openImport("")), 8);
+        add(content, sms, 14);
+
+        LinearLayout privacy = panel(SURFACE, true);
+        privacy.addView(text("On this device", 19, INK, true));
+        add(privacy, text("Your ledger and notes stay in the app on this device. The UPI app receives the payee and amount. Bank alerts are processed locally.", 15, MUTED, false), 7);
+        add(content, privacy, 12);
+    }
+
+    private void changeCapture(boolean enable) {
+        if (!enable) {
+            CaptureSettings.setEnabled(this, false);
+            refresh(true);
+        } else if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED) {
+            CaptureSettings.setEnabled(this, true);
+            refresh(true);
+        } else {
+            requestPermissions(new String[]{Manifest.permission.RECEIVE_SMS}, SMS_PERMISSION);
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(request, permissions, grants);
+        if (request != SMS_PERMISSION) return;
+        boolean granted = grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED;
+        CaptureSettings.setEnabled(this, granted);
+        if (!granted) toast("SMS access is off. You can still share or paste alerts.");
+        refresh(true);
+    }
+
+    private LinearLayout navigation() {
+        LinearLayout bar = row();
+        bar.setPadding(dp(15), dp(7), dp(15), dp(7));
+        bar.setBackgroundColor(SURFACE);
+        for (String tab : new String[]{"Overview", "Activity", "Settings"}) {
+            boolean active = tab.equals(page);
+            TextView control = button(tab, active ? LIME : SURFACE, active ? INK : MUTED, () -> {
+                if ("Activity".equals(tab)) {
+                    showActivity(null);
+                } else {
+                    page = tab;
+                    refresh(false);
+                }
+            });
+            control.setSelected(active);
+            weighted(bar, control, 4);
+        }
+        LinearLayout container = column();
+        View rule = new View(this);
+        rule.setBackgroundColor(RULE);
+        container.addView(rule, new LinearLayout.LayoutParams(-1, dp(1)));
+        container.addView(bar);
+        return container;
+    }
+
+    private void showActivity(String state) {
+        page = "Activity";
+        filter = state;
+        limit = PAGE_SIZE;
+        refresh(false);
+    }
+
+    private void showEntries(LinearLayout parent, List<Ledger.Entry> entries, String emptyTitle, String emptyDetail) {
+        if (entries.isEmpty()) {
+            LinearLayout empty = panel(SURFACE, true);
+            empty.addView(text(emptyTitle, 16, INK, true));
+            add(empty, text(emptyDetail, 14, MUTED, false), 6);
+            add(parent, empty, 9);
+            return;
+        }
+        for (Ledger.Entry entry : entries) add(parent, entryRow(entry), 7);
+    }
+
+    private LinearLayout entryRow(Ledger.Entry entry) {
+        LinearLayout row = row();
+        row.setPadding(dp(11), dp(12), dp(11), dp(12));
+        interactive(row, SURFACE, true, () -> openEntry(entry.id()));
+        TextView icon = text(entry.income() ? "↙" : "↗", 22, INK, false);
+        icon.setGravity(Gravity.CENTER);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        icon.setBackground(shape(entry.income() ? PALE : ROSE, 12, false));
+        row.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        LinearLayout main = column();
+        TextView title = text(entry.title(), 16, INK, true);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        main.addView(title);
+        String subtitle = switch (entry.state()) {
+            case Ledger.REVIEW -> "SMS · Needs review";
+            case Ledger.PENDING -> "UPI · Pending";
+            default -> entry.note().isEmpty() ? entry.category() : entry.note();
+        };
+        TextView meta = text(subtitle, 13, Ledger.POSTED.equals(entry.state()) ? MUTED : RED, false);
+        meta.setSingleLine(true);
+        meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        add(main, meta, 3);
+        LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(0, -2, 1);
+        space.leftMargin = dp(10);
+        space.rightMargin = dp(8);
+        row.addView(main, space);
+        row.addView(text((entry.income() ? "+" : "−") + Money.display(entry.paise()), 15, INK, true));
+        return row;
+    }
+
+    private void openManual() {
+        LinearLayout form = form();
+        Spinner direction = choose(form, "Type", new String[]{"Expense", "Income"}, 0);
+        EditText title = field(form, "Name", "e.g. Lunch", "", 80, false, false);
+        EditText amount = field(form, "Amount (₹)", "0.00", "", 16, true, false);
+        EditText note = field(form, "Private note", "e.g. Split with Meera", "", 240, false, true);
+        Spinner category = choose(form, "Category", CATEGORIES, 0);
+        dialog("Add entry", form, "Save entry", () -> {
+            String name = require(title, "Add a name.");
+            if (name == null) return false;
+            long paise = readAmount(amount);
+            if (paise < 0) return false;
+            ledger.addManual(name, paise, direction.getSelectedItemPosition() == 1, value(note), selected(category));
+            refresh(true);
+            return true;
+        });
+    }
+
+    private void openPay() {
+        LinearLayout form = form();
+        form.addView(text("Approve the payment in your UPI app. Your note stays in Kidhar Gaya.", 14, MUTED, false));
+        EditText title = field(form, "Payee name", "e.g. Meera", "", 80, false, false);
+        EditText address = field(form, "UPI ID", "name@bank", "", 193, false, false);
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        EditText amount = field(form, "Amount (₹)", "0.00", "", 16, true, false);
+        EditText note = field(form, "Private note", "e.g. My share of dinner", "", 240, false, true);
+        Spinner category = choose(form, "Category", CATEGORIES, 0);
+        dialog("Pay with UPI", form, "Continue to UPI app", () -> {
+            String name = require(title, "Add the payee name.");
+            if (name == null) return false;
+            String vpa = value(address);
+            if (!Upi.validAddress(vpa)) {
+                address.setError("Enter a UPI ID such as name@bank.");
+                return false;
+            }
+            long paise = readAmount(amount);
+            if (paise < 0) return false;
+            Intent payment = Upi.payment(vpa, name, paise);
+            if (payment.resolveActivity(getPackageManager()) == null) {
+                toast("No UPI app is installed on this device.");
+                return false;
+            }
+            long id = ledger.addPayment(name, paise, value(note), selected(category));
+            try {
+                startActivity(Intent.createChooser(payment, "Choose a UPI app"));
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                ledger.delete(id);
+                toast("Unable to open a UPI app.");
+                return false;
+            }
+            showActivity(Ledger.PENDING);
+            return true;
+        });
+    }
+
+    private void openImport(String incoming) {
+        LinearLayout form = form();
+        form.addView(text("Copy a bank transaction SMS or share it from Messages. Review the amount before saving.", 14, MUTED, false));
+        EditText input = field(form, "Bank SMS", "Paste your bank alert", incoming, 4000, false, true);
+        input.setMinLines(4);
+        TextView sample = button("Use sample SMS", PALE, INK, () -> input.setText(BankAlert.SAMPLE));
+        add(form, sample, 9);
+        AlertDialog window = dialog("Import bank SMS", form, "Review alert", () -> {
+            BankAlert alert = BankAlert.parse(value(input));
+            if (alert == null) {
+                input.setError("No clear INR debit or credit found. You can add this entry manually.");
+                return false;
+            }
+            if (ledger.capture(alert, System.currentTimeMillis()) == -1) {
+                toast("This bank alert is already in your ledger.");
+                showActivity(null);
+                return true;
+            }
+            showActivity(Ledger.REVIEW);
+            return true;
+        });
+        android.widget.Button paste = window.getButton(AlertDialog.BUTTON_NEUTRAL);
+        paste.setText(R.string.paste);
+        paste.setVisibility(View.VISIBLE);
+        paste.setOnClickListener(view -> {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            ClipData clip = clipboard.getPrimaryClip();
+            if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getText() != null) {
+                input.setText(clip.getItemAt(0).getText());
+            } else {
+                toast("Copy a bank alert first.");
+            }
+        });
+    }
+
+    private void openEntry(long id) {
+        Ledger.Entry entry = ledger.find(id);
+        if (entry == null) {
+            refresh(true);
+            return;
+        }
+        LinearLayout form = form();
+        form.addView(text((entry.income() ? "+" : "−") + Money.display(entry.paise()), 28, INK, true));
+        add(form, text(DATE.format(Instant.ofEpochMilli(entry.recordedAt()).atZone(ZoneId.systemDefault())), 13, MUTED, false), 3);
+        if (Ledger.PENDING.equals(entry.state())) {
+            add(form, text("Check whether this went through in your UPI app or bank before marking it as paid.", 14, MUTED, false), 9);
+        }
+        if (Ledger.REVIEW.equals(entry.state())) {
+            add(form, text(entry.income() ? "Credit found in bank SMS." : "Debit found in bank SMS.", 14, MUTED, false), 9);
+            if (!entry.reference().isEmpty()) add(form, text("Bank reference  " + entry.reference(), 13, MUTED, false), 4);
+        }
+        EditText title = field(form, "Name", "", entry.title(), 80, false, false);
+        EditText note = field(form, "Private note", "", entry.note(), 240, false, true);
+        Spinner category = choose(form, "Category", CATEGORIES, Arrays.asList(CATEGORIES).indexOf(entry.category()));
+        String action = switch (entry.state()) {
+            case Ledger.REVIEW -> "Add to ledger";
+            case Ledger.PENDING -> "Save details";
+            default -> "Save changes";
+        };
+        AlertDialog window = dialog("Transaction", form, action, () -> {
+            String name = require(title, "Add a name.");
+            if (name == null) return false;
+            if (Ledger.REVIEW.equals(entry.state())) {
+                if (!ledger.linkablePayments(entry).isEmpty()) {
+                    new AlertDialog.Builder(this).setTitle("Possible matching payment")
+                            .setMessage("A recent UPI entry has this amount. Save this bank alert separately?")
+                            .setNegativeButton("Keep reviewing", null)
+                            .setPositiveButton("Save separately", (prompt, which) -> {
+                                post(entry, name, value(note), selected(category));
+                                refresh(true);
+                            }).show();
+                } else {
+                    post(entry, name, value(note), selected(category));
+                }
+            } else {
+                ledger.updateDetails(id, name, value(note), selected(category));
+            }
+            refresh(true);
+            return true;
+        });
+        if (Ledger.PENDING.equals(entry.state())) {
+            add(form, button("Mark as paid", PALE, INK, () -> {
+                String name = require(title, "Add a name.");
+                if (name == null) return;
+                new AlertDialog.Builder(this).setTitle("Mark payment as paid?")
+                        .setMessage("Use this after checking your UPI app or bank. This records your confirmation.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Mark as paid", (prompt, which) -> {
+                            post(entry, name, value(note), selected(category));
+                            window.dismiss();
+                            refresh(true);
+                        }).show();
+            }), 12);
+        }
+        if (Ledger.REVIEW.equals(entry.state()) && !ledger.linkablePayments(entry).isEmpty()) {
+            add(form, button("Link to a UPI entry", PALE, INK, () -> chooseLink(entry, window)), 12);
+        }
+        add(form, button(Ledger.REVIEW.equals(entry.state()) ? "Discard alert" : "Remove entry", ROSE, RED,
+                () -> remove(entry, window)), 10);
+    }
+
+    private void post(Ledger.Entry entry, String title, String note, String category) {
+        if (!ledger.post(entry, title, note, category)) toast("This entry was already updated.");
+    }
+
+    private void chooseLink(Ledger.Entry alert, AlertDialog transaction) {
+        List<Ledger.Entry> matches = ledger.linkablePayments(alert);
+        if (matches.isEmpty()) {
+            toast("No matching UPI entries are available.");
+            return;
+        }
+        String[] items = matches.stream().map(entry -> entry.title() + " · "
+                + DATE.format(Instant.ofEpochMilli(entry.recordedAt()).atZone(ZoneId.systemDefault()))
+                + (Ledger.PENDING.equals(entry.state()) ? " · Pending" : "")).toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle("Choose the matching payment")
+                .setItems(items, (selection, index) -> {
+                    Ledger.Entry payment = matches.get(index);
+                    new AlertDialog.Builder(this).setTitle("Link to " + payment.title() + "?")
+                            .setMessage("Compare the bank alert and your payment first. Linking keeps the payment's private note and counts the amount once.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Link payment", (prompt, which) -> {
+                                boolean linked = ledger.link(alert, payment);
+                                toast(linked ? "Payment linked to the bank alert." : "This entry was already updated.");
+                                transaction.dismiss();
+                                refresh(true);
+                            }).show();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void remove(Ledger.Entry entry, AlertDialog transaction) {
+        String action = Ledger.REVIEW.equals(entry.state()) ? "Discard alert" : "Remove entry";
+        new AlertDialog.Builder(this).setTitle(action + "?")
+                .setMessage("This removes “" + entry.title() + "” from Kidhar Gaya.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton(action, (prompt, which) -> {
+                    ledger.delete(entry.id());
+                    transaction.dismiss();
+                    refresh(true);
+                }).show();
+    }
+
+    private interface SaveAction {
+        boolean save();
+    }
+
+    private AlertDialog dialog(String title, LinearLayout form, String action, SaveAction save) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(scroll)
+                .setNegativeButton("Cancel", null).setPositiveButton(action, null)
+                .setNeutralButton(" ", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(View.GONE);
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            if (save.save()) dialog.dismiss();
+        });
+        return dialog;
+    }
+
+    private EditText field(LinearLayout form, String label, String hint, String initial, int max,
+                           boolean decimal, boolean multiline) {
+        TextView caption = text(label, 14, INK, true);
+        add(form, caption, 12);
+        EditText input = new EditText(this);
+        input.setId(View.generateViewId());
+        caption.setLabelFor(input.getId());
+        input.setTextSize(16);
+        input.setTextColor(INK);
+        input.setHintTextColor(MUTED);
+        input.setHint(hint);
+        input.setMinHeight(dp(46));
+        input.setPadding(dp(10), dp(7), dp(10), dp(7));
+        input.setBackground(shape(SURFACE, 10, true));
+        int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        if (decimal) type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+        if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+        input.setInputType(type);
+        input.setSingleLine(!multiline);
+        if (multiline) input.setMaxLines(6);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
+        input.setText(initial);
+        add(form, input, 5);
+        return input;
+    }
+
+    private Spinner choose(LinearLayout form, String label, String[] items, int selected) {
+        TextView caption = text(label, 14, INK, true);
+        add(form, caption, 12);
+        Spinner spinner = new Spinner(this);
+        spinner.setId(View.generateViewId());
+        caption.setLabelFor(spinner.getId());
+        spinner.setMinimumHeight(dp(46));
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setSelection(Math.max(selected, 0));
+        add(form, spinner, 2);
+        return spinner;
+    }
+
+    private String selected(Spinner spinner) {
+        return spinner.getSelectedItem().toString();
+    }
+
+    private String require(EditText input, String error) {
+        String text = value(input);
+        if (!text.isEmpty()) return text;
+        input.setError(error);
+        input.requestFocus();
+        return null;
+    }
+
+    private String value(EditText input) {
+        return input.getText().toString().trim();
+    }
+
+    private long readAmount(EditText input) {
+        try {
+            return Money.parse(value(input));
+        } catch (IllegalArgumentException error) {
+            input.setError(error.getMessage());
+            input.requestFocus();
+            return -1;
+        }
+    }
+
+    private LinearLayout form() {
+        LinearLayout form = column();
+        form.setPadding(dp(24), dp(8), dp(24), dp(12));
+        form.setFocusableInTouchMode(true);
+        form.requestFocus();
+        return form;
+    }
+
+    private LinearLayout panel(int fill, boolean border) {
+        LinearLayout box = column();
+        box.setBackground(shape(fill, 18, border));
+        box.setPadding(dp(16), dp(15), dp(16), dp(15));
+        return box;
+    }
+
+    private void heading(LinearLayout box, String title) {
+        TextView heading = text(title, 37, INK, false);
+        heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        box.addView(heading);
+    }
+
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        if (bold) text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        text.setIncludeFontPadding(false);
+        text.setLineSpacing(dp(2), 1f);
+        return text;
+    }
+
+    private TextView button(String label, int fill, int color, Runnable action) {
+        TextView button = text(label, 14, color, true);
+        button.setMinHeight(dp(48));
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(7), dp(8), dp(7), dp(8));
+        button.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host,
+                    android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(android.widget.Button.class.getName());
+            }
+        });
+        interactive(button, fill, fill == SURFACE, action);
+        return button;
+    }
+
+    private void interactive(View view, int fill, boolean border, Runnable action) {
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24000000),
+                shape(fill, 13, border), shape(WHITE, 13, false)));
+        view.setFocusable(true);
+        view.setOnClickListener(v -> action.run());
+    }
+
+    private GradientDrawable shape(int fill, int radius, boolean border) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(dp(radius));
+        if (border) shape.setStroke(dp(1), RULE);
+        return shape;
+    }
+
+    private LinearLayout row() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.HORIZONTAL);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private void weighted(LinearLayout row, View child, int margin) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.rightMargin = dp(margin);
+        row.addView(child, params);
+    }
+
+    private void add(LinearLayout parent, View child, int top) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(top);
+        parent.addView(child, params);
+    }
+
+    private void gap(LinearLayout parent, int height) {
+        parent.addView(new FrameLayout(this), new LinearLayout.LayoutParams(1, dp(height)));
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+}
