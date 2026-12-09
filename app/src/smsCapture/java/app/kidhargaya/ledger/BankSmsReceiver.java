@@ -14,7 +14,7 @@ public final class BankSmsReceiver extends BroadcastReceiver {
 
     @Override public void onReceive(Context context, Intent intent) {
         if (!Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction())
-                || !CaptureSettings.enabled(context)) {
+                || !CaptureSettings.enabled(context) || !CaptureSettings.hasPermission(context)) {
             return;
         }
         SmsMessage[] parts = Telephony.Sms.Intents.getMessagesFromIntent(intent);
@@ -32,7 +32,8 @@ public final class BankSmsReceiver extends BroadcastReceiver {
         PendingResult pending = goAsync();
         WORKER.execute(() -> {
             try (Ledger ledger = new Ledger(context)) {
-                if (CaptureSettings.enabled(context) && ledger.capture(alert, receivedAt) != -1) {
+                if (CaptureSettings.enabled(context) && CaptureSettings.hasPermission(context)
+                        && ledger.capture(alert, receivedAt) != -1) {
                     CaptureSettings.announceImport();
                 }
             } finally {

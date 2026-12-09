@@ -11,25 +11,41 @@ final class BankAlert {
     static final String SAMPLE = "Rs. 428.50 debited from A/c XX1234 via UPI. UPI Ref 602938475612. Avl Bal Rs. 19,280.00.";
 
     private static final Pattern SENDER = Pattern.compile(
-            "(?:[A-Z]{2}-)?(HDFCBK|ICICIB|ICICIT|SBIINB|SBIPSG|AXISBK|KOTAKB|YESBNK|PNBSMS|BOBTXN|CANBNK)(?:-T)?");
+            "(?:[A-Z]{2}-[A-Z]{6}|HDFCBK|ICICIB|ICICIT|SBIINB|SBIPSG|AXISBK|KOTAKB|YESBNK|PNBSMS|BOBTXN|CANBNK)(?:-[TS])?");
+    private static final Pattern FOOTER = Pattern.compile(
+            "\\b(?:not you|not done by you|if (?:you did not|not done)|(?:never|do not) share|for (?:any )?disputes?)\\b",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern REJECT = Pattern.compile(
             "\\b(?:otp|one[ -]time password|verification code|declined|failed|unsuccessful|pending|scheduled|requested|request to pay|due|will be (?:debited|credited)|could not be (?:debited|credited))\\b",
             Pattern.CASE_INSENSITIVE);
+    private static final String CURRENCY = "(?:₹|\\bINR\\s*:?|\\bRs\\s*\\.?)";
     private static final Pattern BALANCE = Pattern.compile(
-            "\\b(?:avl\\.?\\s*(?:bal|balance)|(?:available|closing|current|remaining)\\s+(?:bal|balance)|balance\\s+(?:is|after|INR|Rs))\\b",
+            "\\b(?:(?:avl|avail|available|closing|current|remaining|updated)\\.?\\s*(?:credit\\s+)?(?:bal(?:ance)?|limit|lmt)"
+                    + "|(?:bal(?:ance)?|limit|lmt)(?=\\.?\\s*(?:[:=]|is\\b|" + CURRENCY + ")))"
+                    + "\\.?\\s*[:=]?\\s*(?:is\\s+)?" + CURRENCY + "?\\s*" + Money.AMOUNT,
             Pattern.CASE_INSENSITIVE);
     private static final Pattern ACCOUNT = Pattern.compile(
-            "\\b(?:a/c|acct|account|card|upi|imps|neft|rtgs|atm)\\b", Pattern.CASE_INSENSITIVE);
+            "\\b(?:a\\s*/\\s*c|acct|account|card|upi|imps|neft|rtgs|atm|bank)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern DEBIT = Pattern.compile(
             "\\b(?:debited|spent|withdrawn|paid|sent)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern CREDIT = Pattern.compile(
             "\\b(?:credited|deposited|received|refunded|reversed)\\b", Pattern.CASE_INSENSITIVE);
+    private static final String OWN_ACCOUNT = "(?:your\\s+)?(?:a\\s*/\\s*c|acct|account)\\b";
+    private static final String MASKED_ACCOUNT = "(?:\\s+(?:[xX*#]+[0-9xX*#]*|[0-9]{2,}))?";
+    private static final Pattern OWN_DEBIT = Pattern.compile(
+            "\\b(?:(?:debited|withdrawn)\\s+from\\s+" + OWN_ACCOUNT
+                    + "|" + OWN_ACCOUNT + MASKED_ACCOUNT + "\\s+(?:was\\s+)?debited)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern OWN_CREDIT = Pattern.compile(
+            "\\b(?:(?:credited|deposited)\\s+(?:to|into)\\s+" + OWN_ACCOUNT
+                    + "|" + OWN_ACCOUNT + MASKED_ACCOUNT + "\\s+(?:was\\s+)?credited)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern INR_AMOUNT = Pattern.compile(
-            "(?:₹|\\bINR\\s*:?|\\bRs\\s*\\.?)\\s*(" + Money.AMOUNT + ")(?![0-9A-Za-z]|[,.][0-9])",
+            CURRENCY + "\\s*(" + Money.AMOUNT + ")(?![0-9A-Za-z]|[,.][0-9])",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern REFERENCE = Pattern.compile(
-            "\\b(?:upi\\s*(?:ref(?:erence)?|rrn)|txn\\s*(?:ref(?:erence)?|id)|utr|rrn|ref(?:erence)?)\\s*(?:no\\.?|number)?\\s*[:#.-]?\\s*([a-z0-9]{6,32})\\b",
+            "\\b(?:upi\\s*(?:ref(?:erence)?|rrn|:)|txn\\s*(?:ref(?:erence)?|id)|utr|rrn|ref(?:erence)?)\\s*(?:no\\.?|number)?\\s*[:#.-]?\\s*([a-z0-9]{6,32})\\b",
             Pattern.CASE_INSENSITIVE);
+
+    record Reading(BankAlert alert, String guidance) {}
 
     final long paise;
     final boolean income;
@@ -48,35 +64,53 @@ final class BankAlert {
     }
 
     static BankAlert parse(String body) {
-        if (body == null || body.length() > 4000 || REJECT.matcher(body).find()) {
-            return null;
+        return read(body).alert();
+    }
+
+    static Reading read(String body) {
+        if (body == null || body.trim().isEmpty()) {
+            return new Reading(null, "Paste the full bank alert to see the amount.");
+        }
+        if (body.length() > 4000) {
+            return new Reading(null, "Paste one bank alert at a time.");
         }
         String normalized = body.replaceAll("[\\p{Z}\\s]+", " ").trim();
-        Matcher balance = BALANCE.matcher(normalized);
-        String transaction = balance.find() ? normalized.substring(0, balance.start()) : normalized;
+        Matcher footer = FOOTER.matcher(normalized);
+        String details = footer.find() ? normalized.substring(0, footer.start()) : normalized;
+        if (REJECT.matcher(details).find()) {
+            return new Reading(null, "This looks like a code, payment request, or an incomplete transaction.");
+        }
+        String transaction = BALANCE.matcher(details).replaceAll(" ");
+        Matcher amounts = INR_AMOUNT.matcher(transaction);
+        if (!amounts.find()) return new Reading(null, "No INR transaction amount found.");
+        String value = amounts.group(1);
+        if (amounts.find()) return new Reading(null, "More than one transaction amount was found.");
+
         boolean debit = DEBIT.matcher(transaction).find();
         boolean credit = CREDIT.matcher(transaction).find();
-        if (debit == credit || !ACCOUNT.matcher(transaction).find()) {
-            return null;
+        if (debit && credit) {
+            // Bank alerts can describe both sides of one transfer.
+            debit = OWN_DEBIT.matcher(transaction).find();
+            credit = OWN_CREDIT.matcher(transaction).find();
         }
-        Matcher amounts = INR_AMOUNT.matcher(transaction);
-        if (!amounts.find()) return null;
-        String value = amounts.group(1);
-        if (amounts.find()) return null;
+        if (debit == credit || !ACCOUNT.matcher(transaction).find()) {
+            return new Reading(null, "Couldn’t tell whether this was a debit or a credit.");
+        }
 
         long paise;
         try {
             paise = Money.parse(value);
         } catch (IllegalArgumentException invalid) {
-            return null;
+            return new Reading(null, "No valid INR transaction amount found.");
         }
-        Matcher references = REFERENCE.matcher(normalized);
+        Matcher references = REFERENCE.matcher(details);
         String reference = references.find() ? references.group(1).toUpperCase(Locale.ROOT) : "";
         String direction = credit ? "in:" : "out:";
         String key = reference.isEmpty()
                 ? direction + "body:" + digest(normalized.toLowerCase(Locale.ROOT))
                 : direction + "ref:" + reference + ":" + paise;
-        return new BankAlert(paise, credit, reference, key);
+        return new Reading(new BankAlert(paise, credit, reference, key),
+                (credit ? "Credit  +" : "Debit  −") + Money.display(paise));
     }
 
     private static String digest(String input) {

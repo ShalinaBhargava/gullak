@@ -28,4 +28,8 @@ final class Upi {
                 .build();
         return new Intent(Intent.ACTION_VIEW, uri);
     }
+
+    static Intent payment(UpiQr qr, long paise) {
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(qr.handoffPayload(paise)));
+    }
 }

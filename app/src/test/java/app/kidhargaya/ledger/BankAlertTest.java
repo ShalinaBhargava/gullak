@@ -27,6 +27,31 @@ public class BankAlertTest {
         assertFalse(alert.income);
     }
 
+    @Test public void iciciDebitCanMentionTheRecipientCredit() {
+        BankAlert.Reading reading = BankAlert.read("ICICI Bank Acct XX123 debited for Rs 261.80 on 07-Dec-26; "
+                + "Demo Merchant credited. UPI:123456789012. Call 18001234 for dispute. SMS BLOCK 123 to 9000000000.");
+        BankAlert alert = reading.alert();
+        assertNotNull(alert);
+        assertEquals(26_180, alert.paise);
+        assertFalse(alert.income);
+        assertEquals("123456789012", alert.reference);
+        assertEquals("Debit  −₹261.80", reading.guidance());
+    }
+
+    @Test public void creditCanMentionDebitedSenderAndDisputeFooter() {
+        BankAlert alert = BankAlert.parse("Rs. 250 credited to your account from DEMO payer debited. Don't pay anyone. "
+                + "Never share OTP. UPI Ref 555777888999.");
+        assertNotNull(alert);
+        assertTrue(alert.income);
+        assertEquals(25_000, alert.paise);
+    }
+
+    @Test public void balanceAndCreditLimitDoNotCompeteWithTheTransactionAmount() {
+        BankAlert alert = BankAlert.parse("Bal: INR 10,000.50. Rs 199.90 spent on card. Available credit limit Rs. 12,000.");
+        assertNotNull(alert);
+        assertEquals(19_990, alert.paise);
+    }
+
     @Test public void rejectsOtpFailedChargesAndRequests() {
         assertNull(BankAlert.parse("OTP 123456 for UPI. INR 2,000 will be debited from your account."));
         assertNull(BankAlert.parse("UPI failed: Rs.500 debited from account XX0012."));
@@ -59,6 +84,9 @@ public class BankAlertTest {
     @Test public void senderMatchingRequiresAListedBankHandle() {
         assertTrue(BankAlert.supportedSender("VM-HDFCBK"));
         assertTrue(BankAlert.supportedSender("AD-SBIINB-T"));
+        assertTrue(BankAlert.supportedSender("VM-ICICIT-S"));
+        assertTrue(BankAlert.supportedSender("AD-NEWBNK-T"));
+        assertFalse(BankAlert.supportedSender("AD-NEWBNK-P"));
         assertFalse(BankAlert.supportedSender("1234567890"));
         assertFalse(BankAlert.supportedSender("fake-HDFCBK"));
     }

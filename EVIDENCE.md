@@ -20,12 +20,21 @@ Significant design choice: SMS extracts candidate transaction details. UPI appro
 
 - **Build and lint.** Gradle assembled both APKs and completed both lint tasks with zero errors. Lint prompted an API 27 navigation style, removal of an unnecessary in-app broadcast, and declaration that telephony is optional. The capture switch is shown on devices with telephony support.
 - **Unit tests.** Ten tests passed in each APK flavor. They cover integer paise, Indian number grouping, credit-card debit wording, income, available balances, OTPs, failed and ambiguous messages, sender filtering, and duplicate references.
-- **APK inspection.** Android signature verification passed on both APKs. The standard package declares zero permissions. The capture package declares `RECEIVE_SMS`. Neither package declares internet access.
+- **APK inspection.** Android signature verification passed on both APKs. Both QR-enabled packages declare `CAMERA`. The capture package also declares `RECEIVE_SMS`. Both packages omit internet access.
 - **SMS import on Android.** Both APKs installed on a Pixel 9 emulator. The standard app showed a ₹428.50 draft from a synthetic SMS, counted it after review, rejected the same alert shared again, and retained the total after a restart. [SMS review screenshot](docs/sms-review.png) · [Overview screenshot](docs/overview.png)
 - **Payment handoff correction.** An Android package lookup failed to see the test handler. The app now launches Android's UPI intent directly and removes the pending entry if the system reports no handler. [Android package visibility guide](https://developer.android.com/training/package-visibility/use-cases)
-- **Device checks still open.** The emulator's package manager stopped responding during the repeat install. Delivery of a new SMS through the background receiver and the corrected UPI handoff still need end-to-end device verification. Live payment acceptance depends on the UPI provider and payee.
+- **Physical device launch.** ADB installed the SMS capture APK on a physical Pixel 9. Android reported a successful cold launch, and the app process was running afterward.
+- **Device checks still open.** Delivery of a new SMS through the background receiver and the corrected UPI handoff still need end-to-end device verification. Live payment acceptance depends on the UPI provider and payee.
 
 See the README for the build commands and demo walkthrough.
+
+## Follow-up after the first phone run
+
+- A read-only ADB check showed that Android had granted SMS access while the app's capture switch was off. Version 0.2.0 displays the capture state and records the user's choice before requesting Android permission. Capture applies to new alerts. Pasting a message displays a preview or a reason it needs manual entry.
+- The reported ICICI format describes a debit to the user's account and a credit to the recipient. The old parser discarded it. A sanitized fixture now verifies the ₹261.80 debit and a synthetic reference introduced by `UPI:`. The sender filter accepts transactional and service suffixes.
+- The new UPI QR path uses an offline scanner. QR tests cover fixed and user-entered amounts, signed payloads, and invalid codes. The 17-test suite passed in each build flavor, along with both Gradle lint tasks.
+- Version 0.2.0 installed over the existing Pixel 9 app. On the phone, sharing the synthetic ICICI fixture displayed a ₹261.80 debit preview. The demo QR image also decoded back to its original synthetic UPI payload.
+- The first scanner launch on the Pixel exposed a missing `ContextCompat` runtime class. Version 0.2.1 declares AndroidX Core directly for the scanner's camera permission flow. After updating, ADB navigation from **Pay with UPI → Scan UPI QR** opened the scanner activity on the Pixel. A camera scan of a physical QR, a newly delivered bank SMS, and a live UPI payment remain to be checked.
 
 ## Judging coverage
 

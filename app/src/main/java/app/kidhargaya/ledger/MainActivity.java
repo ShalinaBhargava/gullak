@@ -13,10 +13,14 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -31,6 +35,9 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import com.journeyapps.barcodescanner.ScanIntentResult;
+import com.journeyapps.barcodescanner.ScanOptions;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -52,6 +59,7 @@ public final class MainActivity extends Activity {
     private static final int ROSE = 0xfff6e5dc;
     private static final int WHITE = Color.WHITE;
     private static final int SMS_PERMISSION = 13;
+    private static final int SCAN_UPI_QR = 14;
     private static final int PAGE_SIZE = 50;
     private static final String[] CATEGORIES = {"Other", "Food", "Groceries", "Transport", "Bills", "Shopping", "Health", "Income"};
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
@@ -245,11 +253,17 @@ public final class MainActivity extends Activity {
         LinearLayout sms = panel(SURFACE, true);
         sms.addView(text("Bank SMS", 19, INK, true));
         if (BuildConfig.AUTO_SMS && getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
-            boolean receiving = CaptureSettings.enabled(this)
-                    && checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
-            add(sms, text("Automatically queue new transaction alerts from supported Indian banks. You review them before they enter your totals.", 15, MUTED, false), 7);
+            boolean enabled = CaptureSettings.enabled(this);
+            boolean granted = CaptureSettings.hasPermission(this);
+            boolean receiving = enabled && granted;
+            String status = receiving ? "Auto-capture is on" : enabled ? "SMS permission is needed" : "Auto-capture is off";
+            add(sms, text(status, 15, enabled && !granted ? RED : INK, true), 8);
+            add(sms, text("New transaction alerts enter Activity → Review. Share or paste older messages.", 15, MUTED, false), 7);
             add(sms, button(receiving ? "Turn off auto-capture" : "Enable auto-capture", PALE, INK,
                     () -> changeCapture(!receiving)), 12);
+            if (enabled && !granted) {
+                add(sms, button("Cancel auto-capture", SURFACE, MUTED, () -> changeCapture(false)), 6);
+            }
         } else {
             add(sms, text("Share a bank alert from Messages or paste it here to fill in its amount and direction.", 15, MUTED, false), 7);
         }
@@ -263,23 +277,25 @@ public final class MainActivity extends Activity {
     }
 
     private void changeCapture(boolean enable) {
-        if (!enable) {
-            CaptureSettings.setEnabled(this, false);
-            refresh(true);
-        } else if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED) {
-            CaptureSettings.setEnabled(this, true);
-            refresh(true);
-        } else {
-            requestPermissions(new String[]{Manifest.permission.RECEIVE_SMS}, SMS_PERMISSION);
+        CaptureSettings.setEnabled(this, enable);
+        refresh(true);
+        if (!enable || CaptureSettings.hasPermission(this)) return;
+
+        if (CaptureSettings.permissionRequested(this)
+                && !shouldShowRequestPermissionRationale(Manifest.permission.RECEIVE_SMS)) {
+            toast("Open Permissions and allow SMS for Kidhar Gaya.");
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null)));
+            return;
         }
+        CaptureSettings.markPermissionRequested(this);
+        requestPermissions(new String[]{Manifest.permission.RECEIVE_SMS}, SMS_PERMISSION);
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
         if (request != SMS_PERMISSION) return;
-        boolean granted = grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED;
-        CaptureSettings.setEnabled(this, granted);
-        if (!granted) toast("SMS access is off. You can still share or paste alerts.");
+        if (!CaptureSettings.hasPermission(this)) toast("SMS access is off. You can still share or paste alerts.");
         refresh(true);
     }
 
@@ -376,25 +392,79 @@ public final class MainActivity extends Activity {
     }
 
     private void openPay() {
+        new AlertDialog.Builder(this).setTitle("Pay with UPI")
+                .setItems(new String[]{"Scan UPI QR", "Enter UPI ID"}, (window, choice) -> {
+                    if (choice == 0) scanUpiQr();
+                    else openPaymentDetails(null);
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void scanUpiQr() {
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            toast("No camera is available. Enter the UPI ID instead.");
+            openPaymentDetails(null);
+            return;
+        }
+        ScanOptions options = new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt("Point the camera at a UPI payment QR")
+                .setBeepEnabled(false).setOrientationLocked(false);
+        startActivityForResult(options.createScanIntent(this), SCAN_UPI_QR);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != SCAN_UPI_QR || result != RESULT_OK) return;
+        String payload = ScanIntentResult.parseActivityResult(result, data).getContents();
+        UpiQr qr;
+        try {
+            qr = UpiQr.parse(payload);
+        } catch (IllegalArgumentException invalid) {
+            new AlertDialog.Builder(this).setTitle("Use a UPI payment QR")
+                    .setMessage("The code didn’t contain a usable UPI payee and amount format.")
+                    .setPositiveButton("Scan again", (window, which) -> scanUpiQr())
+                    .setNegativeButton("Cancel", null).show();
+            return;
+        }
+        openPaymentDetails(qr);
+    }
+
+    private void openPaymentDetails(UpiQr qr) {
         LinearLayout form = form();
         form.addView(text("Approve the payment in your UPI app. Your note stays in Kidhar Gaya.", 14, MUTED, false));
-        EditText title = field(form, "Payee name", "e.g. Meera", "", 80, false, false);
-        EditText address = field(form, "UPI ID", "name@bank", "", 193, false, false);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
-        EditText amount = field(form, "Amount (₹)", "0.00", "", 16, true, false);
+        EditText title = field(form, "Payee name", "e.g. Meera", qr == null ? "" : qr.name(), 80, false, false);
+        EditText address = null;
+        if (qr == null) {
+            address = field(form, "UPI ID", "name@bank", "", 193, false, false);
+            address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        } else {
+            add(form, text("UPI ID  " + qr.address(), 14, INK, true), 10);
+        }
+        EditText manualAddress = address;
+        boolean fixedAmount = qr != null && qr.paise() > 0;
+        EditText amount = null;
+        if (fixedAmount) {
+            add(form, text("Amount from QR  " + Money.display(qr.paise()), 16, INK, true), 10);
+        } else {
+            amount = field(form, "Amount (₹)", "0.00", "", 16, true, false);
+            if (qr != null && qr.signed()) {
+                add(form, text("Enter the same amount in your UPI app.", 14, MUTED, false), 5);
+            }
+        }
+        EditText manualAmount = amount;
         EditText note = field(form, "Private note", "e.g. My share of dinner", "", 240, false, true);
         Spinner category = choose(form, "Category", CATEGORIES, 0);
         dialog("Pay with UPI", form, "Continue to UPI app", () -> {
             String name = require(title, "Add the payee name.");
             if (name == null) return false;
-            String vpa = value(address);
-            if (!Upi.validAddress(vpa)) {
-                address.setError("Enter a UPI ID such as name@bank.");
+            String vpa = manualAddress == null ? qr.address() : value(manualAddress);
+            if (manualAddress != null && !Upi.validAddress(vpa)) {
+                manualAddress.setError("Enter a UPI ID such as name@bank.");
                 return false;
             }
-            long paise = readAmount(amount);
+            long paise = fixedAmount ? qr.paise() : readAmount(manualAmount);
             if (paise < 0) return false;
-            Intent payment = Upi.payment(vpa, name, paise);
+            Intent payment = qr == null ? Upi.payment(vpa, name, paise) : Upi.payment(qr, paise);
             long id = ledger.addPayment(name, paise, value(note), selected(category));
             try {
                 startActivity(payment);
@@ -414,15 +484,17 @@ public final class MainActivity extends Activity {
 
     private void openImport(String incoming) {
         LinearLayout form = form();
-        form.addView(text("Copy a bank transaction SMS or share it from Messages. Review the amount before saving.", 14, MUTED, false));
+        form.addView(text("Paste a bank transaction SMS and check the amount.", 14, MUTED, false));
         EditText input = field(form, "Bank SMS", "Paste your bank alert", incoming, 4000, false, true);
-        input.setMinLines(4);
+        input.setMinLines(3);
+        input.setMaxLines(4);
+        TextView preview = text("", 16, INK, true);
+        add(form, preview, 10);
         TextView sample = button("Use sample SMS", PALE, INK, () -> input.setText(BankAlert.SAMPLE));
         add(form, sample, 9);
         AlertDialog window = dialog("Import bank SMS", form, "Review alert", () -> {
             BankAlert alert = BankAlert.parse(value(input));
             if (alert == null) {
-                input.setError("No clear INR debit or credit found. You can add this entry manually.");
                 return false;
             }
             if (ledger.capture(alert, System.currentTimeMillis()) == -1) {
@@ -433,6 +505,29 @@ public final class MainActivity extends Activity {
             showActivity(Ledger.REVIEW);
             return true;
         });
+        TextView manual = button("Enter details manually", SURFACE, INK, () -> {
+            window.dismiss();
+            openManual();
+        });
+        add(form, manual, 7);
+        Runnable updatePreview = () -> {
+            String body = value(input);
+            BankAlert.Reading reading = BankAlert.read(body);
+            boolean valid = reading.alert() != null;
+            preview.setText(reading.guidance());
+            preview.setTextColor(valid ? INK : body.isEmpty() ? MUTED : RED);
+            preview.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            window.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(valid);
+            manual.setVisibility(!body.isEmpty() && !valid ? View.VISIBLE : View.GONE);
+        };
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                updatePreview.run();
+            }
+            @Override public void afterTextChanged(Editable text) {}
+        });
+        updatePreview.run();
         android.widget.Button paste = window.getButton(AlertDialog.BUTTON_NEUTRAL);
         paste.setText(R.string.paste);
         paste.setVisibility(View.VISIBLE);

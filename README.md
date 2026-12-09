@@ -15,11 +15,14 @@ Open the supplied APK on your phone or run `adb install path/to/kidhar-gaya-stan
 
 ## Demo walkthrough
 
-1. Open **Import SMS**, tap **Use sample SMS**, then tap **Review alert**. The review queue shows a ₹428.50 debit. The sample's ₹19,280 balance is ignored.
+1. Open **Import SMS** and tap **Use sample SMS**. The preview shows a ₹428.50 debit. Tap **Review alert** to put it in the review queue.
 2. Open **Bank debit**, give it a name and a private note, then tap **Add to ledger**. Overview now shows ₹428.50 spent. Pasting or sharing the same alert again keeps a single entry.
 3. Add an expense or income manually to see the monthly totals update. Open any posted entry to edit its name, category, or note.
-4. On a phone with a compatible UPI app, tap **Pay with UPI** and fill in the payee, UPI ID, amount, and private note. Continue to the UPI app and approve the payment there. On return, the entry remains pending. After checking the payment in your UPI app or bank, mark it as paid or explicitly link the matching debit in the SMS review queue.
-5. In the SMS capture APK, open **Settings → Enable auto-capture** and grant access. Supported new alerts enter **Activity → Review**. Use share or paste for older alerts or if the installer or device restricts the permission.
+4. On a phone with a compatible UPI app, tap **Pay with UPI → Scan UPI QR** and point the camera at a payment QR. Check the payee, verify or enter the amount, and add your private note. **Enter UPI ID** is available from the same menu.
+5. Continue to the UPI app and approve the payment there. On return, the entry remains pending. After checking the payment in your UPI app or bank, mark it as paid or link a matching SMS debit in the review queue.
+6. In the SMS capture APK, open **Settings → Enable auto-capture** and grant access. Settings displays whether capture is on or awaiting permission. New supported alerts enter **Activity → Review**. Share or paste older alerts.
+
+The [demo QR](docs/demo-upi-qr.png) fills ₹261.80 and a synthetic payee so you can check the payment preview. Close the preview after checking it.
 
 ## Build and verify
 
@@ -44,6 +47,6 @@ flowchart LR
     G --> H[Posted ledger and monthly totals]
 ```
 
-- **Payments.** Android opens a UPI provider with the payee, amount, currency, and a generated reference. The app stores the note locally. Success is recorded only after the user confirms it. Live compatibility depends on the UPI provider and payee. Recurring UPI AutoPay requires a separate authorization mandate. [Google Pay for India Android integration](https://developers.google.com/pay/india/api/android/in-app-payments) · [NPCI UPI AutoPay guidelines](https://www.npci.org.in/uploads/BHIM_UPI_Brand_guideline_November_2026_075e44f4af.pdf#page=35)
-- **SMS.** The optional receiver accepts supported Indian bank sender handles. The parser extracts INR amount, direction, and reference when present. Alerts with ambiguous amounts, OTPs, and failed or pending payments are skipped. The saved timestamp is the import or arrival time. Duplicate detection uses amount, direction, and reference or a hash for messages without a reference. Suggested links require the same amount and a UPI entry started within the previous 48 hours. The user chooses the actual match. Google Play restricts SMS permissions and requires a declaration for eligible money-management apps. [Google Play SMS permission policy](https://support.google.com/googleplay/android-developer/answer/10208820)
+- **Payments.** QR scanning uses the camera and runs on-device. A scanned UPI QR fills the payee and any amount included in the code. Signed QR data is passed through unchanged, and the private note stays local. A registered UPI Number can be looked up in a supporting payment app. Live acceptance depends on the provider and payee. [Google Pay for India Android integration](https://developers.google.com/pay/india/api/android/in-app-payments) · [Google Pay UPI Number terms](https://pay.google.com/intl/en_in/about/terms/)
+- **SMS.** The optional receiver filters for Indian sender handles before parsing alerts. The parser extracts the INR amount, the direction for your account, and a reference when present. Unrecognized pasted texts show a reason and a manual-entry option. The saved timestamp is the import or arrival time. Duplicate detection uses amount, direction, and reference or a hash for messages without a reference. Suggested links require the same amount and a UPI entry started within the previous 48 hours. The user chooses the actual match. [Google Play SMS permission policy](https://support.google.com/googleplay/android-developer/answer/10208820)
 - **Local data.** SQLite stores your ledger. Both APKs omit internet access and disable Android backup for app data. Raw SMS bodies are discarded after parsing. Uninstalling the app removes its local ledger.
