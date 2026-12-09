@@ -23,6 +23,7 @@ Significant design choice: SMS extracts candidate transaction details. UPI appro
 - **APK inspection.** Android signature verification passed on both APKs. The standard package declares zero permissions. The capture package declares `RECEIVE_SMS`. Neither package declares internet access.
 - **SMS import on Android.** Both APKs installed on a Pixel 9 emulator. The standard app showed a ₹428.50 draft from a synthetic SMS, counted it after review, rejected the same alert shared again, and retained the total after a restart. [SMS review screenshot](docs/sms-review.png) · [Overview screenshot](docs/overview.png)
 - **Payment handoff correction.** An Android package lookup failed to see the test handler. The app now launches Android's UPI intent directly and removes the pending entry if the system reports no handler. [Android package visibility guide](https://developer.android.com/training/package-visibility/use-cases)
+- **Device checks still open.** The emulator's package manager stopped responding during the repeat install. Delivery of a new SMS through the background receiver and the corrected UPI handoff still need end-to-end device verification. Live payment acceptance depends on the UPI provider and payee.
 
 See the README for the build commands and demo walkthrough.
 
