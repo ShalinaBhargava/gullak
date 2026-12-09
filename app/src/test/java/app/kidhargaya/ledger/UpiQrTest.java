@@ -27,10 +27,22 @@ public class UpiQrTest {
         assertEquals(payload, UpiQr.parse(payload).handoffPayload(26180));
     }
 
+    @Test public void acceptsIssuerIndependentAddressesAndNormalizesUnsignedLinks() {
+        UpiQr phonepe = UpiQr.parse("UPI://PAY/?pa=demo@ybl&pn=Demo Merchant&cu=INR&tag=a&tag=b");
+        assertEquals("demo@ybl", phonepe.address());
+        assertEquals("Demo Merchant", phonepe.name());
+        assertEquals("upi://pay?pa=demo@ybl&pn=Demo%20Merchant&cu=INR&tag=a&tag=b&am=100.00",
+                phonepe.handoffPayload(10_000));
+        UpiQr bank = UpiQr.parse("upi://pay?pa=sample@federal&pn=Demo%20Shop&am=261.80&cu=INR&am=261.80");
+        assertEquals("sample@federal", bank.address());
+        assertEquals(26_180, bank.paise());
+    }
+
     @Test public void rejectsNonPaymentAndAmbiguousQrCodes() {
-        for (String payload : new String[]{"https://example.com", "upi://mandate?pa=shop@bank",
+        for (String payload : new String[]{"https://example.com", "000201010211", "upi://mandate?pa=shop@bank",
                 "upi://pay?pa=9988776655", "upi://pay?pa=one@bank&pa=two@bank",
-                "upi://pay?pa=shop@bank&am=-1", "upi://pay?pa=shop@bank&cu=USD"}) {
+                "upi://pay?pa=shop@bank&am=-1", "upi://pay?pa=shop@bank&cu=USD",
+                "upi://pay?pa=shop@bank&am=1&am=10"}) {
             assertThrows(IllegalArgumentException.class, () -> UpiQr.parse(payload));
         }
     }

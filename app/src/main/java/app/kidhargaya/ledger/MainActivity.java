@@ -16,6 +16,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -36,9 +37,13 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.zxing.DecodeHintType;
+import com.google.zxing.ReaderException;
+import com.google.zxing.client.android.Intents;
 import com.journeyapps.barcodescanner.ScanIntentResult;
 import com.journeyapps.barcodescanner.ScanOptions;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -60,6 +65,7 @@ public final class MainActivity extends Activity {
     private static final int WHITE = Color.WHITE;
     private static final int SMS_PERMISSION = 13;
     private static final int SCAN_UPI_QR = 14;
+    private static final int PICK_UPI_QR = 15;
     private static final int PAGE_SIZE = 50;
     private static final String[] CATEGORIES = {"Other", "Food", "Groceries", "Transport", "Bills", "Shopping", "Health", "Income"};
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
@@ -393,9 +399,12 @@ public final class MainActivity extends Activity {
 
     private void openPay() {
         new AlertDialog.Builder(this).setTitle("Pay with UPI")
-                .setItems(new String[]{"Scan UPI QR", "Enter UPI ID"}, (window, choice) -> {
-                    if (choice == 0) scanUpiQr();
-                    else openPaymentDetails(null);
+                .setItems(new String[]{"Scan UPI QR", "Choose QR image", "Enter UPI ID"}, (window, choice) -> {
+                    switch (choice) {
+                        case 0 -> scanUpiQr();
+                        case 1 -> chooseQrImage();
+                        default -> openPaymentDetails(null);
+                    }
                 })
                 .setNegativeButton("Cancel", null).show();
     }
@@ -408,25 +417,75 @@ public final class MainActivity extends Activity {
         }
         ScanOptions options = new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                 .setPrompt("Point the camera at a UPI payment QR")
-                .setBeepEnabled(false).setOrientationLocked(false);
+                .setBeepEnabled(false).setOrientationLocked(false)
+                .addExtra(Intents.Scan.SCAN_TYPE, Intents.Scan.MIXED_SCAN)
+                .addExtra(DecodeHintType.TRY_HARDER.name(), true);
         startActivityForResult(options.createScanIntent(this), SCAN_UPI_QR);
+    }
+
+    private void chooseQrImage() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                startActivityForResult(new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*"), PICK_UPI_QR);
+                return;
+            } catch (ActivityNotFoundException unavailable) {
+                // Some devices omit the system photo picker.
+            }
+        }
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*");
+        try {
+            startActivityForResult(pick, PICK_UPI_QR);
+        } catch (ActivityNotFoundException unavailable) {
+            toast("No image picker is available. Use the camera to scan the QR.");
+        }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != SCAN_UPI_QR || result != RESULT_OK) return;
-        String payload = ScanIntentResult.parseActivityResult(result, data).getContents();
+        if (result != RESULT_OK || data == null) return;
+        if (request == SCAN_UPI_QR) {
+            reviewQr(ScanIntentResult.parseActivityResult(result, data).getContents());
+        } else if (request == PICK_UPI_QR && data.getData() != null) {
+            Uri image = data.getData();
+            new Thread(() -> {
+                try {
+                    String payload = QrImage.read(getContentResolver(), image);
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) reviewQr(payload);
+                    });
+                } catch (ReaderException unreadable) {
+                    reportQrImageError("No QR code was found in this image. Try a clear screenshot with the whole code visible.");
+                } catch (IOException | SecurityException unreadable) {
+                    reportQrImageError("Android couldn’t open that image. Choose another QR screenshot.");
+                }
+            }, "upi-qr-image").start();
+        }
+    }
+
+    private void reportQrImageError(String message) {
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) showQrError(message);
+        });
+    }
+
+    private void reviewQr(String payload) {
         UpiQr qr;
         try {
             qr = UpiQr.parse(payload);
         } catch (IllegalArgumentException invalid) {
-            new AlertDialog.Builder(this).setTitle("Use a UPI payment QR")
-                    .setMessage("The code didn’t contain a usable UPI payee and amount format.")
-                    .setPositiveButton("Scan again", (window, which) -> scanUpiQr())
-                    .setNegativeButton("Cancel", null).show();
+            showQrError(invalid.getMessage());
             return;
         }
         openPaymentDetails(qr);
+    }
+
+    private void showQrError(String message) {
+        new AlertDialog.Builder(this).setTitle("Couldn’t read a UPI payment")
+                .setMessage(message).setPositiveButton("Scan again", (window, which) -> scanUpiQr())
+                .setNeutralButton("Choose image", (window, which) -> chooseQrImage())
+                .setNegativeButton("Cancel", null).show();
     }
 
     private void openPaymentDetails(UpiQr qr) {

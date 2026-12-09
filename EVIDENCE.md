@@ -35,6 +35,7 @@ See the README for the build commands and demo walkthrough.
 - The new UPI QR path uses an offline scanner. QR tests cover fixed and user-entered amounts, signed payloads, and invalid codes. The 17-test suite passed in each build flavor, along with both Gradle lint tasks.
 - Version 0.2.0 installed over the existing Pixel 9 app. On the phone, sharing the synthetic ICICI fixture displayed a ₹261.80 debit preview. The demo QR image also decoded back to its original synthetic UPI payload.
 - The first scanner launch on the Pixel exposed a missing `ContextCompat` runtime class. Version 0.2.1 declares AndroidX Core directly for the scanner's camera permission flow. After updating, ADB navigation from **Pay with UPI → Scan UPI QR** opened the scanner activity on the Pixel. A camera scan of a physical QR, a newly delivered bank SMS, and a live UPI payment remain to be checked.
+- Version 0.2.2 accepts additional UPI link formatting and adds on-device decoding of a selected QR image. Tests cover different UPI handles, conflicting amounts, and light and dark screenshot fixtures. Both APKs passed 19 unit tests and lint. The update installed on the Pixel, and the lock screen prevented verification of the image picker. The exact PhonePe and Federal Bank codes reported by the tester were unavailable.
 
 ## Judging coverage
 
