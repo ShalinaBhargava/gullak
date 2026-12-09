@@ -244,7 +244,7 @@ public final class MainActivity extends Activity {
         heading(content, "Settings");
         LinearLayout sms = panel(SURFACE, true);
         sms.addView(text("Bank SMS", 19, INK, true));
-        if (BuildConfig.AUTO_SMS) {
+        if (BuildConfig.AUTO_SMS && getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
             boolean receiving = CaptureSettings.enabled(this)
                     && checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
             add(sms, text("Automatically queue new transaction alerts from supported Indian banks. You review them before they enter your totals.", 15, MUTED, false), 7);
@@ -395,14 +395,14 @@ public final class MainActivity extends Activity {
             long paise = readAmount(amount);
             if (paise < 0) return false;
             Intent payment = Upi.payment(vpa, name, paise);
-            if (payment.resolveActivity(getPackageManager()) == null) {
-                toast("No UPI app is installed on this device.");
-                return false;
-            }
             long id = ledger.addPayment(name, paise, value(note), selected(category));
             try {
-                startActivity(Intent.createChooser(payment, "Choose a UPI app"));
-            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                startActivity(payment);
+            } catch (ActivityNotFoundException unavailable) {
+                ledger.delete(id);
+                toast("No compatible UPI app is installed on this device.");
+                return false;
+            } catch (SecurityException unavailable) {
                 ledger.delete(id);
                 toast("Unable to open a UPI app.");
                 return false;
