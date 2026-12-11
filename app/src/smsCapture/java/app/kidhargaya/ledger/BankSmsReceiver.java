@@ -33,7 +33,7 @@ public final class BankSmsReceiver extends BroadcastReceiver {
         WORKER.execute(() -> {
             try (Ledger ledger = new Ledger(context)) {
                 if (CaptureSettings.enabled(context) && CaptureSettings.hasPermission(context)
-                        && ledger.capture(alert, receivedAt) != -1) {
+                        && ledger.capture(alert, receivedAt, true) != Ledger.ImportOutcome.DUPLICATE) {
                     CaptureSettings.announceImport();
                 }
             } finally {

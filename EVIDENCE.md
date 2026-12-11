@@ -37,6 +37,14 @@ See the README for the build commands and demo walkthrough.
 - The first scanner launch on the Pixel exposed a missing `ContextCompat` runtime class. Version 0.2.1 declares AndroidX Core directly for the scanner's camera permission flow. After updating, ADB navigation from **Pay with UPI → Scan UPI QR** opened the scanner activity on the Pixel. A camera scan of a physical QR, a newly delivered bank SMS, and a live UPI payment remain to be checked.
 - Version 0.2.2 accepts additional UPI link formatting and adds on-device decoding of a selected QR image. Tests cover different UPI handles, conflicting amounts, and light and dark screenshot fixtures. Both APKs passed 19 unit tests and lint. The update installed on the Pixel, and the lock screen prevented verification of the image picker. The exact PhonePe and Federal Bank codes reported by the tester were unavailable.
 
+## SMS history and spending insights
+
+- Version 0.3.0 uses a separate, user-initiated inbox permission in the SMS capture build. The Android query is bounded to the rolling three-month window ending at the start of today. Imported rows use received timestamps and save derived ledger fields. The standard APK has no SMS permissions.
+- A bundled multinomial Naïve Bayes model learns word and phrase likelihoods from curated synthetic examples. It classifies locally, defaults to `Other` for unfamiliar or ambiguous expenses, and leaves edited categories in place. Plain expenses post directly, while a possible match to an existing UPI entry requires the user's decision.
+- The loan comparison calculates monthly interest in paise. Its optional history-based suggestion uses one quarter of the smallest recorded surplus from at least two completed months after the user confirms that regular bills and payments are included. The fixed-rate comparison uses the loan terms entered by the user. [RBI prepayment directions](https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=12878)
+- The Gradle wrapper built both APKs with 24 passing tests in each flavor and completed both lint tasks. The added tests exercise an India-local import boundary, category confidence and derived merchant labels, partial month exclusion, and loan amortization. Both APK signatures verified.
+- A separate synthetic instrumentation app on the Pixel 9 passed checks for the v1 SQLite migration, historical-date totals, repeated imports, preserved category edits, dismissal deduplication, and explicit UPI matching. The production SMS capture APK installed and launched as 0.3.0. Android showed the new inbox permission awaiting the user's grant, so the device check used synthetic records only.
+
 ## Judging coverage
 
 | Criterion | Points | Evidence |

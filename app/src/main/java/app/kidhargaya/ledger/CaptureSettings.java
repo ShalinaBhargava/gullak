@@ -33,6 +33,14 @@ final class CaptureSettings {
         context.getSharedPreferences("capture", Context.MODE_PRIVATE).edit().putBoolean("requested", true).apply();
     }
 
+    static boolean historyPermissionRequested(Context context) {
+        return context.getSharedPreferences("capture", Context.MODE_PRIVATE).getBoolean("history_requested", false);
+    }
+
+    static void markHistoryPermissionRequested(Context context) {
+        context.getSharedPreferences("capture", Context.MODE_PRIVATE).edit().putBoolean("history_requested", true).apply();
+    }
+
     static void addListener(Runnable listener) {
         LISTENERS.add(listener);
     }

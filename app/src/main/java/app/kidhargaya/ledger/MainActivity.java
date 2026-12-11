@@ -28,6 +28,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -44,6 +45,7 @@ import com.journeyapps.barcodescanner.ScanIntentResult;
 import com.journeyapps.barcodescanner.ScanOptions;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -66,10 +68,18 @@ public final class MainActivity extends Activity {
     private static final int SMS_PERMISSION = 13;
     private static final int SCAN_UPI_QR = 14;
     private static final int PICK_UPI_QR = 15;
+    private static final int READ_SMS_HISTORY = 16;
     private static final int PAGE_SIZE = 50;
-    private static final String[] CATEGORIES = {"Other", "Food", "Groceries", "Transport", "Bills", "Shopping", "Health", "Income"};
+    private static final String[] CATEGORIES = CategoryModel.LABELS;
+    private static final String[] ENTRY_CATEGORIES = new String[CATEGORIES.length + 1];
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM · h:mm a", Locale.ENGLISH);
+    private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
+
+    static {
+        ENTRY_CATEGORIES[0] = "Automatic";
+        System.arraycopy(CATEGORIES, 0, ENTRY_CATEGORIES, 1, CATEGORIES.length);
+    }
 
     private final Runnable captureListener = () -> refresh(true);
     private Ledger ledger;
@@ -77,6 +87,7 @@ public final class MainActivity extends Activity {
     private String page = "Overview";
     private String filter;
     private int limit = PAGE_SIZE;
+    private boolean importingHistory;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -156,6 +167,7 @@ public final class MainActivity extends Activity {
         brand(content);
         switch (page) {
             case "Activity" -> activity(content);
+            case "Insights" -> insights(content);
             case "Settings" -> settings(content);
             default -> overview(content);
         }
@@ -242,7 +254,7 @@ public final class MainActivity extends Activity {
         String detail = "Add your first entry or import a bank text.";
         if (Ledger.REVIEW.equals(filter)) {
             title = "No alerts to review";
-            detail = "Imported bank alerts appear here before they count toward totals.";
+            detail = "Bank alerts that could match a UPI entry appear here.";
         } else if (Ledger.PENDING.equals(filter)) {
             title = "No pending payments";
             detail = "Payments started from Kidhar Gaya appear here until you review them.";
@@ -254,22 +266,140 @@ public final class MainActivity extends Activity {
         }), 12);
     }
 
+    private void insights(LinearLayout content) {
+        heading(content, "Insights");
+        LocalDate today = LocalDate.now();
+        ZoneId zone = ZoneId.systemDefault();
+        HistoryWindow window = HistoryWindow.previousThreeMonths(today, zone);
+        add(content, text(SHORT_DATE.format(window.start()) + " through today", 14, MUTED, false), 5);
+        SpendingInsights.Report report = SpendingInsights.load(ledger, today, zone);
+
+        LinearLayout monthly = panel(SURFACE, true);
+        monthly.addView(text("Monthly spending", 19, INK, true));
+        long maxMonth = 0;
+        for (SpendingInsights.Month month : report.months()) maxMonth = Math.max(maxMonth, month.spent());
+        if (maxMonth > 0) {
+            for (SpendingInsights.Month month : report.months()) {
+                String label = MONTH.format(month.firstDay()) + (month.partial() ? " · partial" : "");
+                addSpendingBar(monthly, label, month.spent(), maxMonth);
+            }
+        } else {
+            add(monthly, text("Posted expenses will appear here.", 14, MUTED, false), 7);
+        }
+        if (supportsSmsCapture()) addHistoryButton(monthly);
+        add(content, monthly, 15);
+
+        if (!report.categories().isEmpty()) {
+            LinearLayout categories = panel(SURFACE, true);
+            categories.addView(text("Spending by category", 19, INK, true));
+            long maxCategory = report.categories().get(0).paise();
+            for (Ledger.CategoryTotal category : report.categories()) {
+                addSpendingBar(categories, category.category(), category.paise(), maxCategory);
+            }
+            add(categories, text("Open a transaction in Activity to change its category.", 13, MUTED, false), 10);
+            add(content, categories, 10);
+        }
+
+        LinearLayout loan = panel(SURFACE, true);
+        loan.addView(text("Loan repayment", 19, INK, true));
+        add(loan, text("Compare your current monthly payment with an extra payment toward principal.", 14, MUTED, false), 7);
+        add(loan, button("Compare loan repayments", LIME, INK,
+                () -> openLoanPlan(SpendingInsights.completedSurpluses(report.months()))), 10);
+        add(content, loan, 10);
+    }
+
+    private void addSpendingBar(LinearLayout panel, String label, long paise, long maximum) {
+        LinearLayout values = row();
+        values.addView(text(label, 14, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+        values.addView(text(Money.display(paise), 14, INK, true));
+        add(panel, values, 14);
+        if (paise <= 0) return;
+        float share = (float) Math.min(1d, (double) paise / maximum);
+        LinearLayout track = row();
+        track.setBackground(shape(PALE, 4, false));
+        View progress = new View(this);
+        progress.setBackground(shape(INK, 4, false));
+        track.addView(progress, new LinearLayout.LayoutParams(0, dp(6), share));
+        if (share < 1f) track.addView(new View(this), new LinearLayout.LayoutParams(0, dp(6), 1f - share));
+        track.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        add(panel, track, 6);
+    }
+
+    private void openLoanPlan(List<Long> surpluses) {
+        LinearLayout form = form();
+        form.addView(text("Use the balance, annual interest rate, and monthly payment from your loan statement.",
+                14, MUTED, false));
+        EditText principal = field(form, "Remaining principal (₹)", "50000", "", 16, true, false);
+        EditText rate = field(form, "Annual interest rate (%)", "10.5", "", 8, true, false);
+        EditText payment = field(form, "Current monthly payment (₹)", "5000", "", 16, true, false);
+        EditText extra = field(form, "Extra per month (optional)", "₹", "", 16, true, false);
+        CheckBox include = new CheckBox(this);
+        include.setText("My ledger includes my regular loan payment and other bills");
+        include.setTextColor(INK);
+        add(form, include, 8);
+        TextView result = text("", 15, INK, true);
+        result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(form, result, 10);
+        add(form, text("Fixed-rate estimate. Check your lender’s terms for prepayment charges and how extra payments are applied.",
+                13, MUTED, false), 10);
+        dialog("Loan repayment", form, "Compare", () -> {
+            long balance = readAmount(principal);
+            if (balance < 0) return false;
+            BigDecimal annualRate;
+            try {
+                annualRate = LoanPlan.parseAnnualRate(value(rate));
+            } catch (IllegalArgumentException invalid) {
+                rate.setError(invalid.getMessage());
+                rate.requestFocus();
+                return false;
+            }
+            long monthlyPayment = readAmount(payment);
+            if (monthlyPayment < 0) return false;
+            String extraText = value(extra);
+            boolean fromHistory = extraText.isEmpty();
+            long additional = fromHistory ? LoanPlan.suggestedExtra(surpluses, include.isChecked())
+                    : extraText.matches("0+(?:\\.0{1,2})?") ? 0 : readAmount(extra);
+            if (additional < 0) return false;
+            try {
+                LoanPlan.Payoff regular = LoanPlan.calculate(balance, annualRate, monthlyPayment);
+                String baseline = "Current plan  ·  " + regular.months() + " months\n"
+                        + "Estimated interest  " + Money.display(regular.interest());
+                if (additional == 0) {
+                    result.setText(baseline + "\n\n" + (fromHistory
+                            ? "Enter an extra amount to compare. A history-based suggestion needs a surplus in at least two complete months and confirmation above."
+                            : "Enter an extra amount above ₹0 to compare."));
+                } else {
+                    LoanPlan.Payoff accelerated = LoanPlan.calculate(balance, annualRate, monthlyPayment + additional);
+                    result.setText(baseline + "\n\n" + (fromHistory ? "Suggested extra  " : "Extra payment  ")
+                            + Money.display(additional) + " a month"
+                            + (fromHistory ? "\n25% of the smallest recorded monthly surplus, rounded down." : "")
+                            + "\nEstimated payoff  " + accelerated.months() + " months"
+                            + "\nEstimated interest saved  " + Money.display(regular.interest() - accelerated.interest()));
+                }
+            } catch (IllegalArgumentException invalid) {
+                result.setText(invalid.getMessage());
+            }
+            return false;
+        });
+    }
+
     private void settings(LinearLayout content) {
         heading(content, "Settings");
         LinearLayout sms = panel(SURFACE, true);
         sms.addView(text("Bank SMS", 19, INK, true));
-        if (BuildConfig.AUTO_SMS && getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
+        if (supportsSmsCapture()) {
             boolean enabled = CaptureSettings.enabled(this);
             boolean granted = CaptureSettings.hasPermission(this);
             boolean receiving = enabled && granted;
             String status = receiving ? "Auto-capture is on" : enabled ? "SMS permission is needed" : "Auto-capture is off";
             add(sms, text(status, 15, enabled && !granted ? RED : INK, true), 8);
-            add(sms, text("New transaction alerts enter Activity → Review. Share or paste older messages.", 15, MUTED, false), 7);
+            add(sms, text("New bank transactions count automatically. Possible UPI matches appear in Review.", 15, MUTED, false), 7);
             add(sms, button(receiving ? "Turn off auto-capture" : "Enable auto-capture", PALE, INK,
                     () -> changeCapture(!receiving)), 12);
             if (enabled && !granted) {
                 add(sms, button("Cancel auto-capture", SURFACE, MUTED, () -> changeCapture(false)), 6);
             }
+            addHistoryButton(sms);
         } else {
             add(sms, text("Share a bank alert from Messages or paste it here to fill in its amount and direction.", 15, MUTED, false), 7);
         }
@@ -282,6 +412,74 @@ public final class MainActivity extends Activity {
         add(content, privacy, 12);
     }
 
+    private boolean supportsSmsCapture() {
+        return BuildConfig.AUTO_SMS && getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY);
+    }
+
+    private void addHistoryButton(LinearLayout content) {
+        TextView control = button(importingHistory ? "Importing bank alerts…" : "Import last 3 months",
+                LIME, INK, this::confirmHistoryImport);
+        control.setEnabled(!importingHistory);
+        add(content, control, 10);
+    }
+
+    private void confirmHistoryImport() {
+        if (importingHistory || !supportsSmsCapture()) return;
+        HistoryWindow window = HistoryWindow.previousThreeMonths(LocalDate.now(), ZoneId.systemDefault());
+        String range = SHORT_DATE.format(window.start()) + " through " + SHORT_DATE.format(window.endExclusive().minusDays(1));
+        new AlertDialog.Builder(this).setTitle("Import bank SMS history?")
+                .setMessage(range + "\n\nKidhar Gaya reads this date range on your phone and saves the parsed transactions with their original dates.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Import", (dialog, which) -> authorizeHistoryImport())
+                .show();
+    }
+
+    private void authorizeHistoryImport() {
+        if (checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
+            importHistory();
+        } else if (CaptureSettings.historyPermissionRequested(this)
+                && !shouldShowRequestPermissionRationale(Manifest.permission.READ_SMS)) {
+            toast("Open Permissions and allow SMS. Return here to start the import.");
+            openAndroidPermissions();
+        } else {
+            CaptureSettings.markHistoryPermissionRequested(this);
+            requestPermissions(new String[]{Manifest.permission.READ_SMS}, READ_SMS_HISTORY);
+        }
+    }
+
+    private void importHistory() {
+        if (importingHistory || !supportsSmsCapture()) return;
+        importingHistory = true;
+        refresh(true);
+        HistoryWindow window = HistoryWindow.previousThreeMonths(LocalDate.now(), ZoneId.systemDefault());
+        new Thread(() -> {
+            try {
+                Ledger.ImportSummary result = SmsHistory.read(getApplicationContext(), window);
+                runOnUiThread(() -> finishHistoryImport(result, ""));
+            } catch (SecurityException denied) {
+                runOnUiThread(() -> finishHistoryImport(null, "Allow SMS access in Android to import older alerts."));
+            } catch (RuntimeException failure) {
+                runOnUiThread(() -> finishHistoryImport(null, "Couldn’t import bank alerts. Try again from Settings."));
+            }
+        }, "bank-sms-history").start();
+    }
+
+    private void finishHistoryImport(Ledger.ImportSummary result, String error) {
+        if (isFinishing() || isDestroyed()) return;
+        importingHistory = false;
+        refresh(true);
+        if (result == null) {
+            new AlertDialog.Builder(this).setTitle("SMS import paused").setMessage(error)
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        String summary = result.added() + " added to spending and income\n"
+                + result.review() + " possible UPI matches to review\n"
+                + result.updated() + " existing SMS dates updated\n"
+                + result.duplicates() + " already in the ledger";
+        new AlertDialog.Builder(this).setTitle("SMS history imported").setMessage(summary)
+                .setNegativeButton("Done", null).setPositiveButton("View insights", (dialog, which) -> showInsights()).show();
+    }
+
     private void changeCapture(boolean enable) {
         CaptureSettings.setEnabled(this, enable);
         refresh(true);
@@ -290,16 +488,25 @@ public final class MainActivity extends Activity {
         if (CaptureSettings.permissionRequested(this)
                 && !shouldShowRequestPermissionRationale(Manifest.permission.RECEIVE_SMS)) {
             toast("Open Permissions and allow SMS for Kidhar Gaya.");
-            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", getPackageName(), null)));
+            openAndroidPermissions();
             return;
         }
         CaptureSettings.markPermissionRequested(this);
         requestPermissions(new String[]{Manifest.permission.RECEIVE_SMS}, SMS_PERMISSION);
     }
 
+    private void openAndroidPermissions() {
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", getPackageName(), null)));
+    }
+
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(request, permissions, grants);
+        if (request == READ_SMS_HISTORY) {
+            if (checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) importHistory();
+            else toast("SMS history access is off. You can still paste bank alerts.");
+            return;
+        }
         if (request != SMS_PERMISSION) return;
         if (!CaptureSettings.hasPermission(this)) toast("SMS access is off. You can still share or paste alerts.");
         refresh(true);
@@ -309,7 +516,7 @@ public final class MainActivity extends Activity {
         LinearLayout bar = row();
         bar.setPadding(dp(15), dp(7), dp(15), dp(7));
         bar.setBackgroundColor(SURFACE);
-        for (String tab : new String[]{"Overview", "Activity", "Settings"}) {
+        for (String tab : new String[]{"Overview", "Activity", "Insights", "Settings"}) {
             boolean active = tab.equals(page);
             TextView control = button(tab, active ? LIME : SURFACE, active ? INK : MUTED, () -> {
                 if ("Activity".equals(tab)) {
@@ -334,6 +541,11 @@ public final class MainActivity extends Activity {
         page = "Activity";
         filter = state;
         limit = PAGE_SIZE;
+        refresh(false);
+    }
+
+    private void showInsights() {
+        page = "Insights";
         refresh(false);
     }
 
@@ -365,7 +577,7 @@ public final class MainActivity extends Activity {
         String subtitle = switch (entry.state()) {
             case Ledger.REVIEW -> "SMS · Needs review";
             case Ledger.PENDING -> "UPI · Pending";
-            default -> entry.note().isEmpty() ? entry.category() : entry.note();
+            default -> entry.note().isEmpty() ? entry.category() : entry.category() + " · " + entry.note();
         };
         TextView meta = text(subtitle, 13, Ledger.POSTED.equals(entry.state()) ? MUTED : RED, false);
         meta.setSingleLine(true);
@@ -385,13 +597,14 @@ public final class MainActivity extends Activity {
         EditText title = field(form, "Name", "e.g. Lunch", "", 80, false, false);
         EditText amount = field(form, "Amount (₹)", "0.00", "", 16, true, false);
         EditText note = field(form, "Private note", "e.g. Split with Meera", "", 240, false, true);
-        Spinner category = choose(form, "Category", CATEGORIES, 0);
+        Spinner category = choose(form, "Category", ENTRY_CATEGORIES, 0);
         dialog("Add entry", form, "Save entry", () -> {
             String name = require(title, "Add a name.");
             if (name == null) return false;
             long paise = readAmount(amount);
             if (paise < 0) return false;
-            ledger.addManual(name, paise, direction.getSelectedItemPosition() == 1, value(note), selected(category));
+            boolean income = direction.getSelectedItemPosition() == 1;
+            ledger.addManual(name, paise, income, value(note), entryCategory(category, name, value(note), income));
             refresh(true);
             return true;
         });
@@ -512,7 +725,7 @@ public final class MainActivity extends Activity {
         }
         EditText manualAmount = amount;
         EditText note = field(form, "Private note", "e.g. My share of dinner", "", 240, false, true);
-        Spinner category = choose(form, "Category", CATEGORIES, 0);
+        Spinner category = choose(form, "Category", ENTRY_CATEGORIES, 0);
         dialog("Pay with UPI", form, "Continue to UPI app", () -> {
             String name = require(title, "Add the payee name.");
             if (name == null) return false;
@@ -524,7 +737,7 @@ public final class MainActivity extends Activity {
             long paise = fixedAmount ? qr.paise() : readAmount(manualAmount);
             if (paise < 0) return false;
             Intent payment = qr == null ? Upi.payment(vpa, name, paise) : Upi.payment(qr, paise);
-            long id = ledger.addPayment(name, paise, value(note), selected(category));
+            long id = ledger.addPayment(name, paise, value(note), entryCategory(category, name, value(note), false));
             try {
                 startActivity(payment);
             } catch (ActivityNotFoundException unavailable) {
@@ -551,17 +764,15 @@ public final class MainActivity extends Activity {
         add(form, preview, 10);
         TextView sample = button("Use sample SMS", PALE, INK, () -> input.setText(BankAlert.SAMPLE));
         add(form, sample, 9);
-        AlertDialog window = dialog("Import bank SMS", form, "Review alert", () -> {
+        AlertDialog window = dialog("Import bank SMS", form, "Add to ledger", () -> {
             BankAlert alert = BankAlert.parse(value(input));
             if (alert == null) {
                 return false;
             }
-            if (ledger.capture(alert, System.currentTimeMillis()) == -1) {
-                toast("This bank alert is already in your ledger.");
-                showActivity(null);
-                return true;
-            }
-            showActivity(Ledger.REVIEW);
+            Ledger.ImportOutcome outcome = ledger.capture(alert, System.currentTimeMillis(), false);
+            if (outcome == Ledger.ImportOutcome.DUPLICATE) toast("This bank alert is already in your ledger.");
+            if (outcome == Ledger.ImportOutcome.REVIEW) toast("Check the possible match to a UPI entry.");
+            showActivity(outcome == Ledger.ImportOutcome.REVIEW ? Ledger.REVIEW : null);
             return true;
         });
         TextView manual = button("Enter details manually", SURFACE, INK, () -> {
@@ -573,7 +784,7 @@ public final class MainActivity extends Activity {
             String body = value(input);
             BankAlert.Reading reading = BankAlert.read(body);
             boolean valid = reading.alert() != null;
-            preview.setText(reading.guidance());
+            preview.setText(valid ? reading.guidance() + " · " + reading.alert().category : reading.guidance());
             preview.setTextColor(valid ? INK : body.isEmpty() ? MUTED : RED);
             preview.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             window.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(valid);
@@ -772,6 +983,11 @@ public final class MainActivity extends Activity {
 
     private String selected(Spinner spinner) {
         return spinner.getSelectedItem().toString();
+    }
+
+    private String entryCategory(Spinner spinner, String name, String note, boolean income) {
+        return spinner.getSelectedItemPosition() == 0
+                ? CategoryModel.classify(name + " " + note, income) : selected(spinner);
     }
 
     private String require(EditText input, String error) {

@@ -44,6 +44,12 @@ final class BankAlert {
     private static final Pattern REFERENCE = Pattern.compile(
             "\\b(?:upi\\s*(?:ref(?:erence)?|rrn|:)|txn\\s*(?:ref(?:erence)?|id)|utr|rrn|ref(?:erence)?)\\s*(?:no\\.?|number)?\\s*[:#.-]?\\s*([a-z0-9]{6,32})\\b",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern MERCHANT = Pattern.compile(
+            "(?:;\\s*([^;.!?]{2,64}?)\\s+credited\\b|\\b(?:at|to|from)\\s+([\\p{L}0-9][\\p{L}0-9 &'-]{1,62}?)"
+                    + "(?=\\s+(?:on|via|with)\\b|[;.!?]|$))",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern ACCOUNT_DETAIL = Pattern.compile(
+            "(?:\\b(?:a/c|acct|account|card|otp|pin)\\b|[0-9]{4,})", Pattern.CASE_INSENSITIVE);
 
     record Reading(BankAlert alert, String guidance) {}
 
@@ -51,12 +57,16 @@ final class BankAlert {
     final boolean income;
     final String reference;
     final String key;
+    final String title;
+    final String category;
 
-    private BankAlert(long paise, boolean income, String reference, String key) {
+    private BankAlert(long paise, boolean income, String reference, String key, String title, String category) {
         this.paise = paise;
         this.income = income;
         this.reference = reference;
         this.key = key;
+        this.title = title;
+        this.category = category;
     }
 
     static boolean supportedSender(String address) {
@@ -109,8 +119,20 @@ final class BankAlert {
         String key = reference.isEmpty()
                 ? direction + "body:" + digest(normalized.toLowerCase(Locale.ROOT))
                 : direction + "ref:" + reference + ":" + paise;
-        return new Reading(new BankAlert(paise, credit, reference, key),
+        String category = CategoryModel.classify(transaction, credit);
+        return new Reading(new BankAlert(paise, credit, reference, key, title(transaction, credit), category),
                 (credit ? "Credit  +" : "Debit  −") + Money.display(paise));
+    }
+
+    private static String title(String transaction, boolean income) {
+        Matcher names = MERCHANT.matcher(transaction);
+        while (names.find()) {
+            String candidate = (names.group(1) != null ? names.group(1) : names.group(2)).trim();
+            if (candidate.matches("[\\p{L}][\\p{L}0-9 &'’-]{1,62}") && !ACCOUNT_DETAIL.matcher(candidate).find()) {
+                return candidate;
+            }
+        }
+        return income ? "Bank credit" : "Bank debit";
     }
 
     private static String digest(String input) {
