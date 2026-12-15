@@ -408,7 +408,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout privacy = panel(SURFACE, true);
         privacy.addView(text("On this device", 19, INK, true));
-        add(privacy, text("Your ledger and notes stay in the app on this device. The UPI app receives the payee and amount. Bank alerts are processed locally.", 15, MUTED, false), 7);
+        add(privacy, text("Your ledger, notes, and source messages stay in the app on this device. The UPI app receives the payment details.", 15, MUTED, false), 7);
         add(content, privacy, 12);
     }
 
@@ -428,7 +428,7 @@ public final class MainActivity extends Activity {
         HistoryWindow window = HistoryWindow.previousThreeMonths(LocalDate.now(), ZoneId.systemDefault());
         String range = SHORT_DATE.format(window.start()) + " through " + SHORT_DATE.format(window.endExclusive().minusDays(1));
         new AlertDialog.Builder(this).setTitle("Import bank SMS history?")
-                .setMessage(range + "\n\nKidhar Gaya reads this date range on your phone and saves the parsed transactions with their original dates.")
+                .setMessage(range + "\n\nKidhar Gaya saves recognized bank transactions, their original dates, and their source messages on this phone.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Import", (dialog, which) -> authorizeHistoryImport())
                 .show();
     }
@@ -474,7 +474,7 @@ public final class MainActivity extends Activity {
         }
         String summary = result.added() + " added to spending and income\n"
                 + result.review() + " possible UPI matches to review\n"
-                + result.updated() + " existing SMS dates updated\n"
+                + result.updated() + " existing entries updated\n"
                 + result.duplicates() + " already in the ledger";
         new AlertDialog.Builder(this).setTitle("SMS history imported").setMessage(summary)
                 .setNegativeButton("Done", null).setPositiveButton("View insights", (dialog, which) -> showInsights()).show();
@@ -765,12 +765,13 @@ public final class MainActivity extends Activity {
         TextView sample = button("Use sample SMS", PALE, INK, () -> input.setText(BankAlert.SAMPLE));
         add(form, sample, 9);
         AlertDialog window = dialog("Import bank SMS", form, "Add to ledger", () -> {
-            BankAlert alert = BankAlert.parse(value(input));
+            BankAlert alert = BankAlert.parse(input.getText().toString());
             if (alert == null) {
                 return false;
             }
             Ledger.ImportOutcome outcome = ledger.capture(alert, System.currentTimeMillis(), false);
             if (outcome == Ledger.ImportOutcome.DUPLICATE) toast("This bank alert is already in your ledger.");
+            if (outcome == Ledger.ImportOutcome.UPDATED) toast("Source SMS attached to the existing transaction.");
             if (outcome == Ledger.ImportOutcome.REVIEW) toast("Check the possible match to a UPI entry.");
             showActivity(outcome == Ledger.ImportOutcome.REVIEW ? Ledger.REVIEW : null);
             return true;
@@ -781,7 +782,7 @@ public final class MainActivity extends Activity {
         });
         add(form, manual, 7);
         Runnable updatePreview = () -> {
-            String body = value(input);
+            String body = input.getText().toString();
             BankAlert.Reading reading = BankAlert.read(body);
             boolean valid = reading.alert() != null;
             preview.setText(valid ? reading.guidance() + " · " + reading.alert().category : reading.guidance());
@@ -827,6 +828,11 @@ public final class MainActivity extends Activity {
         if (Ledger.REVIEW.equals(entry.state())) {
             add(form, text(entry.income() ? "Credit found in bank SMS." : "Debit found in bank SMS.", 14, MUTED, false), 9);
             if (!entry.reference().isEmpty()) add(form, text("Bank reference  " + entry.reference(), 13, MUTED, false), 4);
+        }
+        if (entry.hasSourceSms()) {
+            add(form, button("View source SMS", PALE, INK, () -> showSourceSms(id)), 9);
+        } else if (entry.importKey() != null) {
+            add(form, text("Paste or re-import the original bank alert to attach its source message.", 13, MUTED, false), 9);
         }
         EditText title = field(form, "Name", "", entry.title(), 80, false, false);
         EditText note = field(form, "Private note", "", entry.note(), 240, false, true);
@@ -876,6 +882,16 @@ public final class MainActivity extends Activity {
         }
         add(form, button(Ledger.REVIEW.equals(entry.state()) ? "Discard alert" : "Remove entry", ROSE, RED,
                 () -> remove(entry, window)), 10);
+    }
+
+    private void showSourceSms(long id) {
+        String body = ledger.sourceSms(id);
+        if (body == null) return;
+        TextView message = text(body, 15, INK, false);
+        message.setPadding(dp(24), dp(12), dp(24), dp(12));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(message);
+        new AlertDialog.Builder(this).setTitle("Source SMS").setView(scroll).setPositiveButton("Done", null).show();
     }
 
     private void post(Ledger.Entry entry, String title, String note, String category) {

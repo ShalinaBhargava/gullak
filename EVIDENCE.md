@@ -45,6 +45,12 @@ See the README for the build commands and demo walkthrough.
 - The Gradle wrapper built both APKs with 24 passing tests in each flavor and completed both lint tasks. The added tests exercise an India-local import boundary, category confidence and derived merchant labels, partial month exclusion, and loan amortization. Both APK signatures verified.
 - A separate synthetic instrumentation app on the Pixel 9 passed checks for the v1 SQLite migration, historical-date totals, repeated imports, preserved category edits, dismissal deduplication, and explicit UPI matching. The production SMS capture APK installed and launched as 0.3.0. Android showed the new inbox permission awaiting the user's grant, so the device check used synthetic records only.
 
+## Transaction source messages
+
+- Version 0.3.1 keeps the original bank SMS in the private ledger database and opens it from **View source SMS**. A database migration adds an optional message field. Re-imports fill missing attachments on existing entries and linked UPI payments without creating extra transactions. Explicit UPI linking moves the attachment with the reference, and dismissing an entry clears its stored message.
+- Both APKs built and passed 25 unit tests per flavor and Android lint. A synthetic message fixture verified that parsing preserves its line breaks, whitespace, and bank footer for display. Both APK signatures verified, and the SMS permissions remain limited to the SMS capture flavor.
+- An isolated Android instrumentation run with synthetic records passed v1 and v2 ledger upgrades, backfill for existing SMS and UPI entries, preservation of edited categories and private notes, exact message retention, clearing dismissed attachments, and transfer of the message during explicit UPI linking.
+
 ## Judging coverage
 
 | Criterion | Points | Evidence |

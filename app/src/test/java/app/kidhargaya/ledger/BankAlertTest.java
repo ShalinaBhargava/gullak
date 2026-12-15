@@ -81,6 +81,14 @@ public class BankAlertTest {
         assertFalse(first.key.contains("debited"));
     }
 
+    @Test public void sourceMessageKeepsLineBreaksAndTheBankFooter() {
+        String body = "  INR 250 debited from A/c XX1234 via UPI.\r\nUPI Ref 123456789012.\nNever share OTP.  ";
+        BankAlert alert = BankAlert.parse(body);
+        assertNotNull(alert);
+        assertEquals(25_000, alert.paise);
+        assertEquals(body, alert.sourceBody);
+    }
+
     @Test public void senderMatchingRequiresAListedBankHandle() {
         assertTrue(BankAlert.supportedSender("VM-HDFCBK"));
         assertTrue(BankAlert.supportedSender("AD-SBIINB-T"));

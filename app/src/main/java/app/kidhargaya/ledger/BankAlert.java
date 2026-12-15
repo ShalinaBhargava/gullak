@@ -59,14 +59,17 @@ final class BankAlert {
     final String key;
     final String title;
     final String category;
+    final String sourceBody;
 
-    private BankAlert(long paise, boolean income, String reference, String key, String title, String category) {
+    private BankAlert(long paise, boolean income, String reference, String key, String title, String category,
+                      String sourceBody) {
         this.paise = paise;
         this.income = income;
         this.reference = reference;
         this.key = key;
         this.title = title;
         this.category = category;
+        this.sourceBody = sourceBody;
     }
 
     static boolean supportedSender(String address) {
@@ -120,7 +123,7 @@ final class BankAlert {
                 ? direction + "body:" + digest(normalized.toLowerCase(Locale.ROOT))
                 : direction + "ref:" + reference + ":" + paise;
         String category = CategoryModel.classify(transaction, credit);
-        return new Reading(new BankAlert(paise, credit, reference, key, title(transaction, credit), category),
+        return new Reading(new BankAlert(paise, credit, reference, key, title(transaction, credit), category, body),
                 (credit ? "Credit  +" : "Debit  −") + Money.display(paise));
     }
 
