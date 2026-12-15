@@ -51,9 +51,13 @@ See the README for the build commands and demo walkthrough.
 - Both APKs built and passed 25 unit tests per flavor and Android lint. A synthetic message fixture verified that parsing preserves its line breaks, whitespace, and bank footer for display. Both APK signatures verified, and the SMS permissions remain limited to the SMS capture flavor.
 - An isolated Android instrumentation run with synthetic records passed v1 and v2 ledger upgrades, backfill for existing SMS and UPI entries, preservation of edited categories and private notes, exact message retention, clearing dismissed attachments, and transfer of the message during explicit UPI linking.
 
-## Judging coverage
+## Gullak rename
 
 Version 0.3.2 adopts the name Gullak and updates the demo QR. The Gradle wrapper completed both test suites, both lint tasks, and both APK builds. APK inspection confirmed the Gullak launcher label, and verified that each variant kept its package ID and signing certificate for in-place updates. The demo QR decoded to the expected synthetic payment payload.
+
+The Pixel 9 accepted the in-place update. ADB verified that the installed APK's SHA-256 hash matched the build labeled Gullak.
+
+## Judging coverage
 
 | Criterion | Points | Evidence |
 | --- | ---: | --- |
