@@ -1,6 +1,6 @@
-# Kidhar Gaya
+# Gullak
 
-Kidhar Gaya is an Android ledger for UPI payments, personal notes, and Indian bank SMS.
+Gullak is an Android ledger for UPI payments, personal notes, and Indian bank SMS.
 
 - Run `./gradlew testStandardDebugUnitTest testSmsCaptureDebugUnitTest lintStandardDebug lintSmsCaptureDebug :app:assembleStandardDebug :app:assembleSmsCaptureDebug` before handing off changes. Use `gradlew.bat` on Windows.
 - Keep amounts in integer paise and keep raw SMS and payment notes on-device. The UPI handoff must never contain the private note.

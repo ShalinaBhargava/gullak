@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Kidhar Gaya</string>
+    <string name="app_name">Gullak</string>
     <string name="paste">Paste</string>
     <style name="BaseTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>

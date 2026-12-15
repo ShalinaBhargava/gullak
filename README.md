@@ -1,6 +1,6 @@
-# Kidhar Gaya
+# Gullak
 
-Kidhar Gaya is a personal Android ledger for people who can see **how much** they paid in a bank alert but need to remember **what it was for**. Start a UPI payment with a private note, bring in a bank alert, and link them so the amount appears once in your spending.
+Gullak is a personal Android ledger for people who can see **how much** they paid in a bank alert but need to remember **what it was for**. Start a UPI payment with a private note, bring in a bank alert, and link them so the amount appears once in your spending.
 
 ## Install the demo
 
@@ -8,10 +8,10 @@ Android 8.0 (API 26) or later is required. The APKs are debug-signed for the hac
 
 | APK | SMS workflow |
 | --- | --- |
-| `kidhar-gaya-standard.apk` | Share or paste a transaction SMS. Android SMS access is unnecessary. |
-| `kidhar-gaya-sms-capture.apk` | Adds opt-in capture of new bank alerts and a three-month inbox import. Android grants delivery and inbox access separately. |
+| `gullak-standard.apk` | Share or paste a transaction SMS. Android SMS access is unnecessary. |
+| `gullak-sms-capture.apk` | Adds opt-in capture of new bank alerts and a three-month inbox import. Android grants delivery and inbox access separately. |
 
-Open the supplied APK on your phone or run `adb install path/to/kidhar-gaya-standard.apk`. The two APKs have separate ledgers.
+Open the supplied APK on your phone or run `adb install path/to/gullak-standard.apk`. To update an existing installation, use the APK for the same build. The two APKs have separate ledgers.
 
 ## Demo walkthrough
 

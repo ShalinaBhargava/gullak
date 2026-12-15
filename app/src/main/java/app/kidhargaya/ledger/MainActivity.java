@@ -179,7 +179,7 @@ public final class MainActivity extends Activity {
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.launcher);
         row.addView(mark, new LinearLayout.LayoutParams(dp(33), dp(33)));
-        TextView name = text("Kidhar Gaya", 17, INK, true);
+        TextView name = text(getString(R.string.app_name), 17, INK, true);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
         params.leftMargin = dp(9);
         row.addView(name, params);
@@ -257,7 +257,7 @@ public final class MainActivity extends Activity {
             detail = "Bank alerts that could match a UPI entry appear here.";
         } else if (Ledger.PENDING.equals(filter)) {
             title = "No pending payments";
-            detail = "Payments started from Kidhar Gaya appear here until you review them.";
+            detail = "Payments started here appear until you review them.";
         }
         showEntries(content, entries.subList(0, Math.min(limit, entries.size())), title, detail);
         if (entries.size() > limit) add(content, button("Load more", PALE, INK, () -> {
@@ -428,7 +428,8 @@ public final class MainActivity extends Activity {
         HistoryWindow window = HistoryWindow.previousThreeMonths(LocalDate.now(), ZoneId.systemDefault());
         String range = SHORT_DATE.format(window.start()) + " through " + SHORT_DATE.format(window.endExclusive().minusDays(1));
         new AlertDialog.Builder(this).setTitle("Import bank SMS history?")
-                .setMessage(range + "\n\nKidhar Gaya saves recognized bank transactions, their original dates, and their source messages on this phone.")
+                .setMessage(range + "\n\n" + getString(R.string.app_name)
+                        + " saves recognized bank transactions, their original dates, and their source messages on this phone.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Import", (dialog, which) -> authorizeHistoryImport())
                 .show();
     }
@@ -487,7 +488,7 @@ public final class MainActivity extends Activity {
 
         if (CaptureSettings.permissionRequested(this)
                 && !shouldShowRequestPermissionRationale(Manifest.permission.RECEIVE_SMS)) {
-            toast("Open Permissions and allow SMS for Kidhar Gaya.");
+            toast("Open Permissions and allow SMS.");
             openAndroidPermissions();
             return;
         }
@@ -703,7 +704,8 @@ public final class MainActivity extends Activity {
 
     private void openPaymentDetails(UpiQr qr) {
         LinearLayout form = form();
-        form.addView(text("Approve the payment in your UPI app. Your note stays in Kidhar Gaya.", 14, MUTED, false));
+        form.addView(text("Approve the payment in your UPI app. Your note stays in "
+                + getString(R.string.app_name) + ".", 14, MUTED, false));
         EditText title = field(form, "Payee name", "e.g. Meera", qr == null ? "" : qr.name(), 80, false, false);
         EditText address = null;
         if (qr == null) {
@@ -925,7 +927,7 @@ public final class MainActivity extends Activity {
     private void remove(Ledger.Entry entry, AlertDialog transaction) {
         String action = Ledger.REVIEW.equals(entry.state()) ? "Discard alert" : "Remove entry";
         new AlertDialog.Builder(this).setTitle(action + "?")
-                .setMessage("This removes “" + entry.title() + "” from Kidhar Gaya.")
+                .setMessage("This removes “" + entry.title() + "” from " + getString(R.string.app_name) + ".")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(action, (prompt, which) -> {
                     ledger.delete(entry.id());

@@ -1,6 +1,6 @@
 # Codex Evidence Pack
 
-Project: Kidhar Gaya, a personal Android ledger for annotated UPI payments and bank transaction SMS.
+Gullak is a personal Android ledger for annotated UPI payments and bank transaction SMS. Earlier builds used the name Kidhar Gaya.
 
 ## Stages and model use
 
@@ -52,6 +52,8 @@ See the README for the build commands and demo walkthrough.
 - An isolated Android instrumentation run with synthetic records passed v1 and v2 ledger upgrades, backfill for existing SMS and UPI entries, preservation of edited categories and private notes, exact message retention, clearing dismissed attachments, and transfer of the message during explicit UPI linking.
 
 ## Judging coverage
+
+Version 0.3.2 adopts the name Gullak and updates the demo QR. The Gradle wrapper completed both test suites, both lint tasks, and both APK builds. APK inspection confirmed the Gullak launcher label, and verified that each variant kept its package ID and signing certificate for in-place updates. The demo QR decoded to the expected synthetic payment payload.
 
 | Criterion | Points | Evidence |
 | --- | ---: | --- |
