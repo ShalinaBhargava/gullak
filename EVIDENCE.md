@@ -57,6 +57,13 @@ Version 0.3.2 adopts the name Gullak and updates the demo QR. The Gradle wrapper
 
 The Pixel 9 accepted the in-place update. ADB verified that the installed APK's SHA-256 hash matched the build labeled Gullak.
 
+## UPI amount and security decline
+
+- A tester reported being asked for the amount again after scanning a QR, then showed a security decline from the payment app at **Proceed to Pay**. The screenshot did not identify the exact provider rule or the QR payload. The previous Gullak form asked for an amount even when it had to preserve a signed QR whose payload omitted that field. [NPCI UPI linking specification](https://www.labnol.org/files/linking.pdf#page=5) · [PhonePe UPI terms](https://www.phonepe.com/terms-conditions/upi/app/)
+- Version 0.3.3 saves an image with the original QR payload so the user can select it in the provider's own scanner. Users enter the amount there when the QR omits it. The optional payment-link path sends the amount and currency for unsigned codes and preserves signed codes byte for byte. The note stays local. Users explicitly confirm payment or link a bank alert before the pending entry is posted.
+- Codex used source inspection, primary-source research, the Gradle wrapper, and ADB. Both APKs passed 28 unit tests per flavor and both lint tasks. Regression tests cover exact signed data, formatting of unsigned links, explicit decline responses, and QR round-tripping with Unicode. APK inspection confirmed the launcher name, stable package IDs and signing certificate, and SMS permissions limited to the capture build.
+- A separate Pixel 9 test app with synthetic data passed ledger upgrades from versions 1–3, pending payments with an unknown amount, explicit SMS linking with the note and bank message retained, and exact recovery of the QR payload from the saved Android gallery image. The 0.3.3 SMS capture build installed in place and launched. The installed APK hash matched the release file. No live payment was attempted.
+
 ## Judging coverage
 
 | Criterion | Points | Evidence |

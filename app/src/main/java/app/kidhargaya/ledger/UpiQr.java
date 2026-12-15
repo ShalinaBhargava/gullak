@@ -3,7 +3,9 @@ package app.kidhargaya.ledger;
 import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -62,21 +64,48 @@ record UpiQr(String payload, String address, String name, long paise, boolean si
         long paise = amount.isEmpty() || amount.matches("0+(?:\\.0{1,2})?") ? 0 : Money.parse(amount);
         String name = fields.getOrDefault("pn", "").replaceAll("\\p{C}", "").trim();
         boolean signed = fields.containsKey("sign");
-        return new UpiQr(signed ? text : normalized, address, name.isEmpty() ? address : name, paise, signed);
+        return new UpiQr(text, address, name.isEmpty() ? address : name, paise, signed);
     }
 
-    String handoffPayload(long requestedPaise) {
+    String handoffPayload(long requestedPaise, String reference) {
         // Signed payloads must reach the provider byte-for-byte.
-        if (paise > 0 || signed) return payload;
+        if (signed) return payload;
+        long amount = paise > 0 ? paise : requestedPaise;
+        if (amount <= 0) throw new IllegalArgumentException("Add a payment amount.");
         StringBuilder updated = new StringBuilder("upi://pay?");
-        String query = payload.substring(payload.indexOf('?') + 1);
+        String query = payload.substring(payload.indexOf('?') + 1).replace(" ", "%20");
+        boolean hasName = false;
+        boolean hasReference = false;
+        var emitted = new HashSet<String>();
         for (String field : query.split("&")) {
-            String key = decode(field.split("=", 2)[0]);
-            if (!field.isEmpty() && !"am".equalsIgnoreCase(key)) {
+            if (field.isEmpty()) continue;
+            String[] parts = field.split("=", 2);
+            String key = decode(parts[0]).toLowerCase(Locale.ROOT);
+            if (key.equals("am") || key.equals("cu")) continue;
+            if (key.equals("pn") || key.equals("tr")) {
+                if (parts.length < 2 || decode(parts[1]).trim().isEmpty()) continue;
+                if (key.equals("pn")) hasName = true;
+                else hasReference = true;
+            }
+            if (PAYMENT_FIELDS.matcher(key).matches()) {
+                if (emitted.add(key)) {
+                    updated.append(key).append('=').append(parts.length == 2 ? parts[1] : "").append('&');
+                }
+            } else {
                 updated.append(field).append('&');
             }
         }
-        return updated.append("am=").append(Money.decimal(requestedPaise)).toString();
+        if (!hasName) updated.append("pn=").append(encode(name)).append('&');
+        if (!hasReference) updated.append("tr=").append(encode(reference)).append('&');
+        return updated.append("am=").append(Money.decimal(amount)).append("&cu=INR").toString();
+    }
+
+    private static String encode(String value) {
+        try {
+            return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
+        } catch (UnsupportedEncodingException impossible) {
+            throw new AssertionError(impossible);
+        }
     }
 
     private static String decode(String value) {

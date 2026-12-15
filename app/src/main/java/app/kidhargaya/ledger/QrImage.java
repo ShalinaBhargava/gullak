@@ -1,25 +1,77 @@
 package app.kidhargaya.ledger;
 
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.MediaStore;
 
+import com.google.zxing.BarcodeFormat;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
+import com.google.zxing.EncodeHintType;
 import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.ReaderException;
+import com.google.zxing.WriterException;
+import com.google.zxing.common.BitMatrix;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.journeyapps.barcodescanner.BarcodeEncoder;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.Collections;
 
 final class QrImage {
     private static final int MAX_EDGE = 2048;
 
     private QrImage() {}
+
+    static void saveToGallery(ContentResolver resolver, String payload) throws IOException {
+        if (Build.VERSION.SDK_INT < 29) throw new IOException("Use the document picker to save this image.");
+        ContentValues image = new ContentValues();
+        image.put(MediaStore.Images.Media.DISPLAY_NAME, "Gullak-UPI-" + System.currentTimeMillis() + ".png");
+        image.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+        image.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Gullak");
+        image.put(MediaStore.Images.Media.IS_PENDING, 1);
+        Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, image);
+        if (uri == null) throw new IOException("Could not create the QR image.");
+        boolean saved = false;
+        try {
+            write(resolver, uri, payload);
+            image.clear();
+            image.put(MediaStore.Images.Media.IS_PENDING, 0);
+            if (resolver.update(uri, image, null, null) != 1) throw new IOException("Could not publish the QR image.");
+            saved = true;
+        } finally {
+            if (!saved) resolver.delete(uri, null, null);
+        }
+    }
+
+    static void write(ContentResolver resolver, Uri uri, String payload) throws IOException {
+        Bitmap bitmap;
+        try {
+            bitmap = new BarcodeEncoder().createBitmap(encode(payload));
+        } catch (WriterException invalid) {
+            throw new IOException("Could not encode the original payment QR.", invalid);
+        }
+        try (OutputStream stream = resolver.openOutputStream(uri)) {
+            if (stream == null || !bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                throw new IOException("Could not write the QR image.");
+            }
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    static BitMatrix encode(String payload) throws WriterException {
+        var hints = Collections.singletonMap(EncodeHintType.CHARACTER_SET, "UTF-8");
+        return new QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 640, 640, hints);
+    }
 
     static String read(ContentResolver resolver, Uri uri) throws IOException, ReaderException {
         BitmapFactory.Options options = new BitmapFactory.Options();

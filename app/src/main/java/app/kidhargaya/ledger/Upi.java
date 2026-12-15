@@ -8,11 +8,17 @@ import java.util.regex.Pattern;
 
 final class Upi {
     private static final Pattern ADDRESS = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9._-]{1,127}@[a-zA-Z0-9][a-zA-Z0-9.-]{1,63}");
+    private static final Pattern DECLINE = Pattern.compile("(?:^|[&?])\\s*status\\s*=\\s*(?:failure|failed|declined)\\s*(?:&|$)",
+            Pattern.CASE_INSENSITIVE);
 
     private Upi() {}
 
     static boolean validAddress(String address) {
         return ADDRESS.matcher(address).matches();
+    }
+
+    static boolean reportsDecline(String response) {
+        return response != null && DECLINE.matcher(response).find();
     }
 
     static Intent payment(String address, String payee, long paise) {
@@ -30,6 +36,7 @@ final class Upi {
     }
 
     static Intent payment(UpiQr qr, long paise) {
-        return new Intent(Intent.ACTION_VIEW, Uri.parse(qr.handoffPayload(paise)));
+        String reference = UUID.randomUUID().toString().replace("-", "");
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(qr.handoffPayload(paise, reference)));
     }
 }

@@ -69,6 +69,8 @@ public final class MainActivity extends Activity {
     private static final int SCAN_UPI_QR = 14;
     private static final int PICK_UPI_QR = 15;
     private static final int READ_SMS_HISTORY = 16;
+    private static final int UPI_PAYMENT = 17;
+    private static final int SAVE_QR_IMAGE = 18;
     private static final int PAGE_SIZE = 50;
     private static final String[] CATEGORIES = CategoryModel.LABELS;
     private static final String[] ENTRY_CATEGORIES = new String[CATEGORIES.length + 1];
@@ -88,6 +90,31 @@ public final class MainActivity extends Activity {
     private String filter;
     private int limit = PAGE_SIZE;
     private boolean importingHistory;
+    private QrExport pendingQrExport;
+
+    private record PaymentDraft(String name, long paise, String note, String category) {
+        PaymentDraft withAmount(long amount) {
+            return new PaymentDraft(name, amount, note, category);
+        }
+    }
+
+    private record QrExport(String payload, PaymentDraft payment) {
+        Bundle saveState() {
+            Bundle state = new Bundle();
+            state.putString("payload", payload);
+            state.putString("name", payment.name());
+            state.putLong("paise", payment.paise());
+            state.putString("note", payment.note());
+            state.putString("category", payment.category());
+            return state;
+        }
+
+        static QrExport restore(Bundle state) {
+            if (state == null) return null;
+            return new QrExport(state.getString("payload"), new PaymentDraft(state.getString("name"),
+                    state.getLong("paise"), state.getString("note"), state.getString("category")));
+        }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -95,6 +122,7 @@ public final class MainActivity extends Activity {
         if (state != null) {
             page = state.getString("page", "Overview");
             filter = state.getString("filter");
+            pendingQrExport = QrExport.restore(state.getBundle("qr_export"));
         }
         refresh(false);
         if (state == null) receiveShare(getIntent());
@@ -103,6 +131,7 @@ public final class MainActivity extends Activity {
     @Override public void onSaveInstanceState(Bundle state) {
         state.putString("page", page);
         state.putString("filter", filter);
+        if (pendingQrExport != null) state.putBundle("qr_export", pendingQrExport.saveState());
         super.onSaveInstanceState(state);
     }
 
@@ -588,8 +617,12 @@ public final class MainActivity extends Activity {
         space.leftMargin = dp(10);
         space.rightMargin = dp(8);
         row.addView(main, space);
-        row.addView(text((entry.income() ? "+" : "−") + Money.display(entry.paise()), 15, INK, true));
+        row.addView(text(entryAmount(entry), 15, INK, true));
         return row;
+    }
+
+    private String entryAmount(Ledger.Entry entry) {
+        return entry.paise() == 0 ? "Amount pending" : (entry.income() ? "+" : "−") + Money.display(entry.paise());
     }
 
     private void openManual() {
@@ -658,6 +691,22 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == UPI_PAYMENT) {
+            if (data != null && Upi.reportsDecline(data.getStringExtra("response"))) {
+                new AlertDialog.Builder(this).setTitle("Payment link declined")
+                        .setMessage("Check your UPI app’s history before retrying. Use Scan & Pay in your UPI app to scan the original QR, or choose the recipient there.")
+                        .setPositiveButton("OK", null).show();
+            }
+            return;
+        }
+        if (request == SAVE_QR_IMAGE) {
+            QrExport export = pendingQrExport;
+            pendingQrExport = null;
+            if (result == RESULT_OK && export != null && data != null && data.getData() != null) {
+                saveQrImage(export, data.getData());
+            }
+            return;
+        }
         if (result != RESULT_OK || data == null) return;
         if (request == SCAN_UPI_QR) {
             reviewQr(ScanIntentResult.parseActivityResult(result, data).getContents());
@@ -704,8 +753,9 @@ public final class MainActivity extends Activity {
 
     private void openPaymentDetails(UpiQr qr) {
         LinearLayout form = form();
-        form.addView(text("Approve the payment in your UPI app. Your note stays in "
-                + getString(R.string.app_name) + ".", 14, MUTED, false));
+        String instruction = qr == null ? "Approve the payment in your UPI app."
+                : "Save the original QR and select it in your UPI app’s Scan & Pay gallery.";
+        form.addView(text(instruction + " Your note stays in " + getString(R.string.app_name) + ".", 14, MUTED, false));
         EditText title = field(form, "Payee name", "e.g. Meera", qr == null ? "" : qr.name(), 80, false, false);
         EditText address = null;
         if (qr == null) {
@@ -715,45 +765,117 @@ public final class MainActivity extends Activity {
             add(form, text("UPI ID  " + qr.address(), 14, INK, true), 10);
         }
         EditText manualAddress = address;
-        boolean fixedAmount = qr != null && qr.paise() > 0;
-        EditText amount = null;
-        if (fixedAmount) {
+        EditText manualAmount = qr == null ? field(form, "Amount (₹)", "0.00", "", 16, true, false) : null;
+        if (qr != null && qr.paise() > 0) {
             add(form, text("Amount from QR  " + Money.display(qr.paise()), 16, INK, true), 10);
-        } else {
-            amount = field(form, "Amount (₹)", "0.00", "", 16, true, false);
-            if (qr != null && qr.signed()) {
-                add(form, text("Enter the same amount in your UPI app.", 14, MUTED, false), 5);
-            }
+        } else if (qr != null) {
+            add(form, text("Enter the amount in your UPI app.", 14, MUTED, false), 5);
         }
-        EditText manualAmount = amount;
         EditText note = field(form, "Private note", "e.g. My share of dinner", "", 240, false, true);
         Spinner category = choose(form, "Category", ENTRY_CATEGORIES, 0);
-        dialog("Pay with UPI", form, "Continue to UPI app", () -> {
-            String name = require(title, "Add the payee name.");
-            if (name == null) return false;
-            String vpa = manualAddress == null ? qr.address() : value(manualAddress);
-            if (manualAddress != null && !Upi.validAddress(vpa)) {
+        AlertDialog window = dialog("Pay with UPI", form, qr == null ? "Continue to UPI app" : "Save QR for Scan & Pay", () -> {
+            PaymentDraft draft = paymentDraft(title, note, category, qr == null ? 0 : qr.paise());
+            if (draft == null) return false;
+            if (qr != null) return beginQrSave(new QrExport(qr.payload(), draft));
+            String vpa = value(manualAddress);
+            if (!Upi.validAddress(vpa)) {
                 manualAddress.setError("Enter a UPI ID such as name@bank.");
                 return false;
             }
-            long paise = fixedAmount ? qr.paise() : readAmount(manualAmount);
+            long paise = readAmount(manualAmount);
             if (paise < 0) return false;
-            Intent payment = qr == null ? Upi.payment(vpa, name, paise) : Upi.payment(qr, paise);
-            long id = ledger.addPayment(name, paise, value(note), entryCategory(category, name, value(note), false));
-            try {
-                startActivity(payment);
-            } catch (ActivityNotFoundException unavailable) {
-                ledger.delete(id);
-                toast("No compatible UPI app is installed on this device.");
-                return false;
-            } catch (SecurityException unavailable) {
-                ledger.delete(id);
-                toast("Unable to open a UPI app.");
+            return launchPayment(Upi.payment(vpa, draft.name(), paise), draft.withAmount(paise));
+        });
+        if (qr != null) {
+            add(form, button("Open payment link", SURFACE, INK, () -> {
+                PaymentDraft draft = paymentDraft(title, note, category, qr.paise());
+                if (draft != null) openQrPaymentLink(qr, draft, window);
+            }), 10);
+        }
+    }
+
+    private PaymentDraft paymentDraft(EditText title, EditText note, Spinner category, long paise) {
+        String name = require(title, "Add the payee name.");
+        if (name == null) return null;
+        String privateNote = value(note);
+        return new PaymentDraft(name, paise, privateNote, entryCategory(category, name, privateNote, false));
+    }
+
+    private void openQrPaymentLink(UpiQr qr, PaymentDraft draft, AlertDialog paymentDetails) {
+        if (qr.signed() || qr.paise() > 0) {
+            if (launchPayment(Upi.payment(qr, draft.paise()), draft)) paymentDetails.dismiss();
+            return;
+        }
+        LinearLayout linkForm = form();
+        EditText amount = field(linkForm, "Amount (₹)", "0.00", "", 16, true, false);
+        dialog("Open payment link", linkForm, "Continue to UPI app", () -> {
+            long paise = readAmount(amount);
+            if (paise < 0 || !launchPayment(Upi.payment(qr, paise), draft.withAmount(paise))) {
                 return false;
             }
-            showActivity(Ledger.PENDING);
+            paymentDetails.dismiss();
             return true;
         });
+    }
+
+    private boolean launchPayment(Intent payment, PaymentDraft draft) {
+        long id = ledger.addPayment(draft.name(), draft.paise(), draft.note(), draft.category());
+        try {
+            startActivityForResult(payment, UPI_PAYMENT);
+        } catch (ActivityNotFoundException unavailable) {
+            ledger.delete(id);
+            toast("No compatible UPI app is installed on this device.");
+            return false;
+        } catch (SecurityException unavailable) {
+            ledger.delete(id);
+            toast("Unable to open a UPI app.");
+            return false;
+        }
+        showActivity(Ledger.PENDING);
+        return true;
+    }
+
+    private boolean beginQrSave(QrExport export) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            saveQrImage(export, null);
+            return true;
+        }
+        Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/png")
+                .putExtra(Intent.EXTRA_TITLE, "Gullak-UPI-QR.png");
+        try {
+            startActivityForResult(create, SAVE_QR_IMAGE);
+            pendingQrExport = export;
+            return true;
+        } catch (ActivityNotFoundException unavailable) {
+            toast("Scan the original QR directly in your UPI app.");
+            return false;
+        }
+    }
+
+    private void saveQrImage(QrExport export, Uri destination) {
+        new Thread(() -> {
+            try {
+                if (destination == null) QrImage.saveToGallery(getContentResolver(), export.payload());
+                else QrImage.write(getContentResolver(), destination, export.payload());
+                try (Ledger background = new Ledger(getApplicationContext())) {
+                    PaymentDraft draft = export.payment();
+                    background.addPayment(draft.name(), draft.paise(), draft.note(), draft.category());
+                }
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    showActivity(Ledger.PENDING);
+                    new AlertDialog.Builder(this).setTitle("QR saved")
+                            .setMessage("Open your UPI app, tap Scan & Pay, and choose the saved QR from its gallery. Gullak has kept your note and will show the payment as pending.")
+                            .setPositiveButton("Done", null).show();
+                });
+            } catch (IOException | RuntimeException failure) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) toast("Couldn’t finish saving. Scan the original QR in your UPI app.");
+                });
+            }
+        }, "save-original-upi-qr").start();
     }
 
     private void openImport(String incoming) {
@@ -822,10 +944,14 @@ public final class MainActivity extends Activity {
             return;
         }
         LinearLayout form = form();
-        form.addView(text((entry.income() ? "+" : "−") + Money.display(entry.paise()), 28, INK, true));
+        form.addView(text(entryAmount(entry), 28, INK, true));
         add(form, text(DATE.format(Instant.ofEpochMilli(entry.recordedAt()).atZone(ZoneId.systemDefault())), 13, MUTED, false), 3);
+        EditText confirmedAmount = null;
         if (Ledger.PENDING.equals(entry.state())) {
-            add(form, text("Check whether this went through in your UPI app or bank before marking it as paid.", 14, MUTED, false), 9);
+            add(form, text("Check your UPI app or bank before marking this as paid. You can also open its bank alert in Activity and link it here.",
+                    14, MUTED, false), 9);
+            confirmedAmount = field(form, "Amount paid (₹)", "Enter after payment", entry.paise() == 0
+                    ? "" : Money.decimal(entry.paise()), 16, true, false);
         }
         if (Ledger.REVIEW.equals(entry.state())) {
             add(form, text(entry.income() ? "Credit found in bank SMS." : "Debit found in bank SMS.", 14, MUTED, false), 9);
@@ -850,7 +976,7 @@ public final class MainActivity extends Activity {
             if (Ledger.REVIEW.equals(entry.state())) {
                 if (!ledger.linkablePayments(entry).isEmpty()) {
                     new AlertDialog.Builder(this).setTitle("Possible matching payment")
-                            .setMessage("A recent UPI entry has this amount. Save this bank alert separately?")
+                            .setMessage("A recent UPI entry could match this alert. Save it separately?")
                             .setNegativeButton("Keep reviewing", null)
                             .setPositiveButton("Save separately", (prompt, which) -> {
                                 post(entry, name, value(note), selected(category));
@@ -865,21 +991,36 @@ public final class MainActivity extends Activity {
             refresh(true);
             return true;
         });
+        EditText paid = confirmedAmount;
         if (Ledger.PENDING.equals(entry.state())) {
             add(form, button("Mark as paid", PALE, INK, () -> {
                 String name = require(title, "Add a name.");
                 if (name == null) return;
-                new AlertDialog.Builder(this).setTitle("Mark payment as paid?")
-                        .setMessage("Use this after checking your UPI app or bank. This records your confirmation.")
+                long paise = readAmount(paid);
+                if (paise < 0) return;
+                List<Ledger.Entry> matches = ledger.matchingAlerts(entry, paise);
+                AlertDialog.Builder confirmation = new AlertDialog.Builder(this).setTitle("Mark payment as paid?")
+                        .setMessage(matches.isEmpty()
+                                ? "Use this after checking your UPI app or bank."
+                                : "A matching bank alert is available. Link it to keep one transaction with your note and its source SMS.")
                         .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Mark as paid", (prompt, which) -> {
-                            post(entry, name, value(note), selected(category));
+                        .setPositiveButton(matches.isEmpty() ? "Mark as paid" : "Save separately", (prompt, which) -> {
+                            if (!ledger.post(entry, name, value(note), selected(category), paise)) {
+                                toast("This entry was already updated.");
+                            }
                             window.dismiss();
                             refresh(true);
-                        }).show();
+                        });
+                if (!matches.isEmpty()) confirmation.setNeutralButton("View bank alert", (prompt, which) -> {
+                    ledger.updateDetails(entry.id(), name, value(note), selected(category));
+                    window.dismiss();
+                    if (matches.size() == 1) openEntry(matches.get(0).id());
+                    else showActivity(null);
+                });
+                confirmation.show();
             }), 12);
         }
-        if (Ledger.REVIEW.equals(entry.state()) && !ledger.linkablePayments(entry).isEmpty()) {
+        if (Ledger.SMS.equals(entry.source()) && !ledger.linkablePayments(entry).isEmpty()) {
             add(form, button("Link to a UPI entry", PALE, INK, () -> chooseLink(entry, window)), 12);
         }
         add(form, button(Ledger.REVIEW.equals(entry.state()) ? "Discard alert" : "Remove entry", ROSE, RED,

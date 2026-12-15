@@ -10,6 +10,20 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class QrImageTest {
+    @Test public void exportedQrPreservesEverythingTheScannerRead() throws Exception {
+        String payload = "upi://pay?pa=demo@bank&pn=नमस्ते&cu=INR&sign=Ab%2BC%3D";
+        var qr = QrImage.encode(payload);
+        int width = qr.getWidth();
+        int height = qr.getHeight();
+        int[] pixels = new int[width * height];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                pixels[y * width + x] = qr.get(x, y) ? 0xff000000 : 0xffffffff;
+            }
+        }
+        assertEquals(payload, QrImage.decode(width, height, pixels));
+    }
+
     @Test public void findsThePaymentQrInsideLightAndDarkScreenshots() throws Exception {
         String payload = "upi://pay?pa=demo@ybl&pn=Demo%20Shop&am=261.80&cu=INR";
         var qr = new QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 250, 250);

@@ -23,7 +23,9 @@ final class Ledger extends SQLiteOpenHelper {
     private static final String ORDER = "recorded_at DESC, _id DESC";
     private static final long LINK_WINDOW = TimeUnit.DAYS.toMillis(2);
     private static final String PAYMENT_MATCH = "source = ? AND state IN (?, ?) AND import_key IS NULL "
-            + "AND paise = ? AND recorded_at BETWEEN ? AND ?";
+            + "AND (paise = ? OR (paise = 0 AND ? = '1')) AND recorded_at BETWEEN ? AND ?";
+    private static final String ENTRY_COLUMNS = "_id, title, paise, income, note, category, state, source, "
+            + "recorded_at, reference, import_key, sms_dated, category_locked, sms_body";
 
     record Entry(long id, String title, long paise, boolean income, String note, String category,
                  String state, String source, long recordedAt, String reference, String importKey,
@@ -34,26 +36,40 @@ final class Ledger extends SQLiteOpenHelper {
     record CategoryTotal(String category, long paise) {}
 
     Ledger(Context context) {
-        super(context.getApplicationContext(), "ledger.db", null, 3);
+        super(context.getApplicationContext(), "ledger.db", null, 4);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
+        createEntries(db);
+        createIndices(db);
+    }
+
+    private void createEntries(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE entries ("
-                + "_id INTEGER PRIMARY KEY, title TEXT NOT NULL, paise INTEGER NOT NULL CHECK (paise > 0), "
+                + "_id INTEGER PRIMARY KEY, title TEXT NOT NULL, paise INTEGER NOT NULL, "
                 + "income INTEGER NOT NULL, note TEXT NOT NULL, category TEXT NOT NULL, "
                 + "state TEXT NOT NULL, source TEXT NOT NULL, recorded_at INTEGER NOT NULL, "
                 + "reference TEXT NOT NULL DEFAULT '', import_key TEXT UNIQUE, "
-                + "sms_dated INTEGER NOT NULL DEFAULT 0, category_locked INTEGER NOT NULL DEFAULT 0, sms_body TEXT)");
+                + "sms_dated INTEGER NOT NULL DEFAULT 0, category_locked INTEGER NOT NULL DEFAULT 0, sms_body TEXT, "
+                + "CHECK (paise > 0 OR (paise = 0 AND state = 'pending' AND source = 'upi' AND income = 0)))");
+    }
+
+    private void createIndices(SQLiteDatabase db) {
         db.execSQL("CREATE INDEX entries_state_time ON entries(state, recorded_at)");
         db.execSQL("CREATE INDEX entries_payment_match ON entries(source, paise, recorded_at)");
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if (oldVersion < 1 || oldVersion > 2 || newVersion != 3) {
+        if (oldVersion < 1 || oldVersion > 3 || newVersion != 4) {
             throw new IllegalStateException("Missing ledger migration from " + oldVersion + " to " + newVersion);
         }
         if (oldVersion == 1) upgradeToVersionTwo(db);
-        db.execSQL("ALTER TABLE entries ADD COLUMN sms_body TEXT");
+        if (oldVersion < 3) db.execSQL("ALTER TABLE entries ADD COLUMN sms_body TEXT");
+        db.execSQL("ALTER TABLE entries RENAME TO entries_before_v4");
+        createEntries(db);
+        db.execSQL("INSERT INTO entries (" + ENTRY_COLUMNS + ") SELECT " + ENTRY_COLUMNS + " FROM entries_before_v4");
+        db.execSQL("DROP TABLE entries_before_v4");
+        createIndices(db);
     }
 
     private void upgradeToVersionTwo(SQLiteDatabase db) {
@@ -152,7 +168,7 @@ final class Ledger extends SQLiteOpenHelper {
     }
 
     private boolean shouldReview(boolean income, long paise, long time) {
-        return !income && !query(PAYMENT_MATCH, paymentArgs(paise, time), 1).isEmpty();
+        return !income && !query(PAYMENT_MATCH, paymentArgs(paise, time, false), 1).isEmpty();
     }
 
     private ContentValues values(String title, long paise, boolean income, String note,
@@ -231,10 +247,16 @@ final class Ledger extends SQLiteOpenHelper {
     }
 
     boolean post(Entry entry, String title, String note, String category) {
+        return post(entry, title, note, category, entry.paise());
+    }
+
+    boolean post(Entry entry, String title, String note, String category, long paise) {
+        if (paise <= 0) return false;
         ContentValues values = new ContentValues();
         values.put("title", title);
         values.put("note", note);
         values.put("category", category);
+        values.put("paise", paise);
         values.put("state", POSTED);
         values.put("category_locked", 1);
         return getWritableDatabase().update(TABLE, values, "_id = ? AND state = ?",
@@ -242,12 +264,22 @@ final class Ledger extends SQLiteOpenHelper {
     }
 
     List<Entry> linkablePayments(Entry alert) {
-        if (alert.income()) return Collections.emptyList();
-        return query(PAYMENT_MATCH, paymentArgs(alert.paise(), alert.recordedAt()), 25);
+        if (alert.income() || !SMS.equals(alert.source())
+                || (!REVIEW.equals(alert.state()) && !POSTED.equals(alert.state()))) {
+            return Collections.emptyList();
+        }
+        return query(PAYMENT_MATCH, paymentArgs(alert.paise(), alert.recordedAt(), true), 25);
     }
 
-    private String[] paymentArgs(long paise, long time) {
-        return new String[]{UPI, PENDING, POSTED, Long.toString(paise),
+    List<Entry> matchingAlerts(Entry payment, long paise) {
+        return query("source = ? AND state IN (?, ?) AND income = 0 AND paise = ? "
+                        + "AND recorded_at BETWEEN ? AND ?",
+                new String[]{SMS, REVIEW, POSTED, Long.toString(paise), Long.toString(payment.recordedAt()),
+                        Long.toString(payment.recordedAt() + LINK_WINDOW)}, 25);
+    }
+
+    private String[] paymentArgs(long paise, long time, boolean includeUnknown) {
+        return new String[]{UPI, PENDING, POSTED, Long.toString(paise), includeUnknown ? "1" : "0",
                 Long.toString(time - LINK_WINDOW), Long.toString(time)};
     }
 
@@ -256,14 +288,14 @@ final class Ledger extends SQLiteOpenHelper {
         db.beginTransaction();
         try {
             Entry current = find(alert.id());
-            if (current == null || !REVIEW.equals(current.state())
-                    || linkablePayments(current).stream().noneMatch(item -> item.id() == payment.id())) {
+            if (current == null || linkablePayments(current).stream().noneMatch(item -> item.id() == payment.id())) {
                 return false;
             }
             ContentValues values = new ContentValues();
             values.put("import_key", current.importKey());
             values.put("reference", current.reference());
             values.put("sms_body", sourceSms(current.id()));
+            values.put("paise", current.paise());
             values.put("state", POSTED);
             values.put("category_locked", 1);
             db.delete(TABLE, "_id = ?", new String[]{Long.toString(current.id())});
