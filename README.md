@@ -6,6 +6,10 @@ Gullak is a personal Android ledger for people who can see **how much** they pai
 
 Android 8.0 (API 26) or later is required. The APKs are debug-signed for the hackathon demo.
 
+## Public submission
+
+The source repository is [github.com/ShalinaBhargava/gullak](https://github.com/ShalinaBhargava/gullak). Download the runnable [Gullak 0.3.3 release](https://github.com/ShalinaBhargava/gullak/releases/tag/v0.3.3), which includes both APK variants.
+
 | APK | SMS workflow |
 | --- | --- |
 | `gullak-standard.apk` | Share or paste a transaction SMS. Android SMS access is unnecessary. |

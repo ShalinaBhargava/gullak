@@ -93,6 +93,6 @@ The Pixel 9 accepted the in-place update. ADB verified that the installed APK's 
 
 ## Submission deliverables
 
-- Public GitHub repository with commit history, `AGENTS.md`, tests, and GitHub Actions.
+- Public GitHub repository with commit history, `AGENTS.md`, tests, GitHub Actions, and the [Gullak 0.3.3 release](https://github.com/ShalinaBhargava/gullak/releases/tag/v0.3.3).
 - Codex Evidence Pack. This file records the build stages and verification.
 - Runnable Android APKs. Follow the demo walkthrough in the README.
