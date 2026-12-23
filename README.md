@@ -35,6 +35,8 @@ Use Android Studio or the Gradle wrapper with JDK 17 or later, Android SDK 37, a
 
 On Windows, use `gradlew.bat`. APKs are written to `app/build/outputs/apk`. The test suite uses synthetic debit, credit, failed, OTP, balance, and duplicate examples. See the [Codex Evidence Pack](EVIDENCE.md) for verification and the submission rubric.
 
+Every push and pull request runs the same tests, lint checks, and two APK builds through [GitHub Actions](.github/workflows/android.yml).
+
 ## How it works
 
 ```mermaid

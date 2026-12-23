@@ -4,7 +4,7 @@ Gullak is a personal Android ledger for annotated UPI payments and bank transact
 
 ## Stages and model use
 
-Model: Codex, based on GPT-6. The exact model variant and reasoning-effort setting are not exposed to this run. One Codex agent handled all recorded stages.
+Model: Codex. This session identifies the model as `gpt-5.6-luna`. Earlier build sessions recorded the GPT-6 family without an exact variant or reasoning-effort value. One Codex agent handled all recorded stages.
 
 | Stage | Codex capability used | Why it fit | Evidence |
 | --- | --- | --- | --- |
@@ -13,6 +13,19 @@ Model: Codex, based on GPT-6. The exact model variant and reasoning-effort setti
 | Build | Source editing and Android CLI | One native project provides a standard APK and an opt-in SMS APK. SQLite keeps transaction data and notes local. | Gradle configuration and variant manifests under `app/` |
 | Verification | JVM tests, APK inspection, and Android emulator | Parser behavior, package permissions, and real Android navigation need different test surfaces. | Verification results below |
 | Handoff | Runnable APKs and a judge walkthrough | Judges can try expense review without a bank account or real SMS. | `README.md` and the APKs |
+
+## Build with Codex lifecycle
+
+| Required stage | What happened | Evidence |
+| --- | --- | --- |
+| Understand | Defined the problem as attaching a private reason to a real bank debit while preserving privacy and avoiding duplicate spending totals. | Product description and discovery notes in this file |
+| Plan | Chose separate pending, SMS review, and posted states, two Android flavors, integer paise, local classification, and explicit confirmation. | `AGENTS.md`, `Ledger.java`, `README.md` |
+| Build | Implemented SMS parsing and history import, local categorization, loan comparison, QR decoding, UPI handoff, source-message retention, and the Gullak UI. | Git commit history and `app/` |
+| Test | Ran both flavor test suites, both lint tasks, APK inspection, synthetic Android instrumentation, QR round trips, and migration checks. | Verification sections below |
+| Review | Investigated the provider amount prompt and security decline, preserved signed QR payloads, and moved static QR amount entry to the provider scanner. | UPI amount and security decline section |
+| Document | Wrote setup instructions, the demo walkthrough, architecture notes, privacy boundaries, and this evidence pack. | `README.md`, `AGENTS.md`, `EVIDENCE.md` |
+| Ship | Built two runnable APK releases, installed Gullak on the Pixel, and prepared the public repository submission. | `release/`, installation evidence below |
+| Automate | Added a GitHub Actions workflow that runs tests, lint, and both APK builds on every push and pull request. | `.github/workflows/android.yml` |
 
 Significant design choice: SMS extracts candidate transaction details. UPI approval stays in the provider app, and the ledger requires user confirmation. A ₹428.50 synthetic debit with a ₹19,280 balance demonstrates why parsing the first plausible number without reviewing context can distort spending totals.
 
@@ -64,6 +77,10 @@ The Pixel 9 accepted the in-place update. ADB verified that the installed APK's 
 - Codex used source inspection, primary-source research, the Gradle wrapper, and ADB. Both APKs passed 28 unit tests per flavor and both lint tasks. Regression tests cover exact signed data, formatting of unsigned links, explicit decline responses, and QR round-tripping with Unicode. APK inspection confirmed the launcher name, stable package IDs and signing certificate, and SMS permissions limited to the capture build.
 - A separate Pixel 9 test app with synthetic data passed ledger upgrades from versions 1–3, pending payments with an unknown amount, explicit SMS linking with the note and bank message retained, and exact recovery of the QR payload from the saved Android gallery image. The 0.3.3 SMS capture build installed in place and launched. The installed APK hash matched the release file. No live payment was attempted.
 
+## User-confirmed live device results
+
+- On 23-Dec-2026, the user confirmed that a real UPI payment works through the provider flow and that new bank SMS alerts are arriving on the phone. These results complete the previously open real-world checks, while the provider remains responsible for payment authorization and Android remains responsible for SMS delivery.
+
 ## Judging coverage
 
 | Criterion | Points | Evidence |
@@ -76,6 +93,6 @@ The Pixel 9 accepted the in-place update. ADB verified that the installed APK's 
 
 ## Submission deliverables
 
-- Public GitHub repository with commit history and `AGENTS.md`. Public hosting is pending.
+- Public GitHub repository with commit history, `AGENTS.md`, tests, and GitHub Actions.
 - Codex Evidence Pack. This file records the build stages and verification.
 - Runnable Android APKs. Follow the demo walkthrough in the README.
