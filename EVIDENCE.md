@@ -95,5 +95,12 @@ The Pixel 9 accepted the in-place update. ADB verified that the installed APK's 
 
 - Public GitHub repository with commit history, `AGENTS.md`, tests, GitHub Actions, and the [Gullak 0.3.3 release](https://github.com/ShalinaBhargava/gullak/releases/tag/v0.3.3).
 - Full Codex thread ledger with observed timestamps, durations, model, reasoning effort, capability types, assistant responses, redaction notes, and token-availability limits is in [`CODEX_EVIDENCE_PACK.md`](CODEX_EVIDENCE_PACK.md).
+
+## Public repository privacy audit
+
+- 24-Dec-2026 audit checked tracked source, documentation, tests, screenshots, Git history, and public GitHub security metadata for credentials, private keys, API tokens, ledger databases, raw SMS, UPI identifiers, phone numbers, and local attachment paths.
+- No credential-shaped matches were found. GitHub reports secret scanning enabled and push protection enabled. A local `gitleaks` executable was unavailable, so the audit used Git history inspection, tracked-file pattern scans, and GitHub's available security metadata.
+- Account-like values in `BankAlertTest.java`, `UpiQrTest.java`, the demo QR, and screenshots are synthetic fixtures documented for testing. The repository contains no ledger database or user inbox export. Release APKs are kept in the GitHub release and are built from source, while the local `release/` directory is ignored by Git.
+- The Codex transcript pack had historical local file paths in assistant messages. Those paths were replaced with redacted labels before this audit commit. The public pack does not include the user's bank alert wording, UPI identifier, authentication code, or screenshot filename path.
 - Codex Evidence Pack. This file records the build stages and verification.
 - Runnable Android APKs. Follow the demo walkthrough in the README.
